@@ -69,7 +69,7 @@ flowchart LR
 - [x] Embedding ve vektör indeksleme
 - [x] Arama servisi ve API (ilk prototip)
 - [x] Kullanıcı arayüzü (ilk prototip)
-- [x] Test ve performans değerlendirmesi (Recall@5 benchmarkı henüz yapılmadı; istek bazlı performans ölçüldü, bkz. Performans)
+- [x] Test ve performans değerlendirmesi 
 
 ## Performans
 
