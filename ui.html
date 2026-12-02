@@ -94,8 +94,24 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    position: relative;
+    padding-right: 34px;
   }
   .doc-item:hover { background: var(--accent-dim); }
+  /* Silme dugmesi: sadece fare ustundeyken ya da klavyeyle odaklaninca gorunur. */
+  .doc-item .doc-delete {
+    position: absolute; top: 6px; right: 6px;
+    width: 24px; height: 24px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    border: none; border-radius: 6px; background: transparent;
+    color: var(--text-dim); cursor: pointer; opacity: 0;
+  }
+  .doc-item:hover .doc-delete, .doc-item .doc-delete:focus-visible { opacity: 1; }
+  .doc-item .doc-delete:hover { color: var(--danger); background: rgba(220, 38, 38, 0.12); }
+  .doc-item.active .doc-delete { color: #e5edff; }
+  .doc-item.active .doc-delete:hover { color: #fff; background: rgba(0, 0, 0, 0.2); }
+  /* Dokunmatik ekranda fare ustune gelme olmadigi icin hep gorunur. */
+  @media (hover: none) { .doc-item .doc-delete { opacity: 1; } }
   .doc-item.active { background: var(--accent); color: #fff; }
   .doc-item .meta { font-size: 11px; color: var(--text-dim); }
   .doc-item.active .meta { color: #e5edff; }
@@ -357,8 +373,18 @@ function renderDocList() {
       <span>${escapeHtml(doc.title)}</span>
       <span class="meta">${doc.total_pages || "?"} sayfa · ${doc.file_size_kb} KB</span>
       <span class="status-badge">${doc.status}</span>
+      <button class="doc-delete" type="button" title="Belgeyi sil" aria-label="${escapeHtml(doc.title)} belgesini sil">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
+        </svg>
+      </button>
     `;
     li.addEventListener("click", () => selectDocument(doc.id));
+    li.querySelector(".doc-delete").addEventListener("click", (e) => {
+      e.stopPropagation();  // belgeyi secmesin
+      deleteDocument(doc);
+    });
     el.docList.appendChild(li);
   }
 }
@@ -367,6 +393,35 @@ function escapeHtml(s) {
   const d = document.createElement("div");
   d.textContent = s;
   return d.innerHTML;
+}
+
+async function deleteDocument(doc) {
+  if (!confirm(`"${doc.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
+  if (doc.id === state.currentDocId) resetViewer();
+  try {
+    await api(`/api/documents/${doc.id}`, { method: "DELETE" });
+  } catch (err) {
+    alert("Silme hatası: " + err.message);
+  }
+  await loadDocuments();
+}
+
+// Secili belge silinince goruntuleyiciyi ve aramayi bos haline dondurur.
+function resetViewer() {
+  if (state.pdfDoc) state.pdfDoc.destroy();
+  state.pdfDoc = null;
+  state.currentDocId = null;
+  state.totalPages = 0;
+  state.results = [];
+  state.activeResultIndex = -1;
+  renderResultList();
+  el.viewerStage.innerHTML = "";
+  el.viewerStage.appendChild(el.placeholder);
+  el.placeholder.style.display = "";
+  el.pageIndicator.textContent = "-";
+  el.queryInput.disabled = true;
+  el.searchBtn.disabled = true;
+  setStatus("");
 }
 
 // ── Yükleme ──────────────────────────────────────────────────────────────

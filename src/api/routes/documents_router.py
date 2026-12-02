@@ -1,6 +1,7 @@
 """Documents API Route'lari: yukleme, listeleme, anlamsal arama, dosya servisi."""
 import os
 import shutil
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -16,6 +17,18 @@ router = APIRouter(prefix="/api/documents", tags=["Documents"])
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+def _unique_upload_path(filename: str) -> str:
+    """
+    Yuklenen dosya icin benzersiz bir yol uretir: "uploads/1a2b3c4d_kitap.pdf".
+
+    Dosyalar sadece kendi adlariyla kaydedildiginde ayni adli ikinci yukleme
+    birincinin dosyasinin ustune yaziyordu. Ad icindeki klasor kisimlari da
+    atilir ki dosya uploads disina yazilamasin.
+    """
+    name = os.path.basename(filename.replace("\\", "/")) or "belge.pdf"
+    return os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex[:8]}_{name}")
 
 
 class DocumentResponse(BaseModel):
@@ -69,7 +82,7 @@ def upload_document(
 
     doc_title = title or file.filename.rsplit(".", 1)[0]
 
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    file_path = _unique_upload_path(file.filename)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     file_size = os.path.getsize(file_path)
