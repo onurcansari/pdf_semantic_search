@@ -42,7 +42,9 @@ class SearchService:
         try:
             self._repo.update_status(saved.id, DocumentStatus.PROCESSING)
 
-            extracted = self._extractor.extract(file_path)
+            # Taranmis sayfa varsa dosya, metin katmani eklenmis haliyle degistirilir
+            # ki arayuz bu sayfalarda da vurgulama yapabilsin.
+            extracted = self._extractor.extract(file_path, searchable_output_path=file_path)
             chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=saved.id)
             self._vector_store.add_chunks(chunks, document_id=saved.id)
 

@@ -23,7 +23,7 @@ Bu proje, PDF belgelerinin yüklenip yönetilebildiği ve bu belgelerde **anlama
 
 ```mermaid
 flowchart LR
-    A[PDF yükleme] --> B[Metin çıkarma<br/>PyMuPDF]
+    A[PDF yükleme] --> B[Metin çıkarma<br/>PyMuPDF + Tesseract OCR]
     B --> C[Parçalara bölme]
     C --> D[Embedding üretme]
     D --> E[(ChromaDB)]
@@ -33,7 +33,7 @@ flowchart LR
     G --> H[Sonuçlar<br/>belge, sayfa, pasaj, puan]
 ```
 
-1. **Metin çıkarma:** Yüklenen PDF'lerden metin sayfa sayfa çıkarılır (PyMuPDF). Taranmış sayfalar için OCR desteği henüz eklenmedi.
+1. **Metin çıkarma:** Yüklenen PDF'lerden metin sayfa sayfa çıkarılır (PyMuPDF). Metin katmanı olmayan (taranmış) sayfalar Tesseract OCR ile okunur. Tesseract kurulu değilse bu sayfalar atlanır ve uyarı loglanır.
 2. **Parçalara bölme:** Metin, birbiriyle kısmen örtüşen küçük parçalara ayrılır. Her parça belge ve sayfa bilgisiyle saklanır.
 3. **Embedding:** Her parça, çok dilli bir `sentence-transformers` modeliyle anlamını temsil eden bir vektöre dönüştürülür.
 4. **İndeksleme:** Vektörler ChromaDB'ye kaydedilir.
@@ -65,7 +65,7 @@ flowchart LR
 - [x] Problem tanımı ve literatür taraması
 - [x] Sistem mimarisi ve teknoloji seçimi
 - [x] İş paketleri ve görev dağılımı
-- [ ] PDF işleme modülü (OCR dahil)
+- [x] PDF işleme modülü (OCR dahil)
 - [x] Embedding ve vektör indeksleme
 - [x] Arama servisi ve API (ilk prototip)
 - [x] Kullanıcı arayüzü (ilk prototip)
@@ -85,6 +85,10 @@ gereksiz bir ağ çağrısını ortadan kaldırır.
 
 ### 1. Gereksinimler
 - Python 3.10+
+- Tesseract OCR (taranmış PDF'ler için, isteğe bağlı)
+  - Windows: [UB Mannheim kurulumu](https://github.com/UB-Mannheim/tesseract/wiki). Kurulumda "Additional language data" altından **Turkish** seçilmeli.
+  - Linux: `sudo apt install tesseract-ocr tesseract-ocr-tur`
+  - Tesseract bulunamazsa `TESSDATA_PREFIX` ortam değişkenini `tessdata` klasörüne ayarlayın (Windows'ta genelde `C:\Program Files\Tesseract-OCR\tessdata`).
 
 ### 2. Projeyi kur
 ```bash
