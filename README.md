@@ -65,11 +65,11 @@ flowchart LR
 - [x] Problem tanımı ve literatür taraması
 - [x] Sistem mimarisi ve teknoloji seçimi
 - [x] İş paketleri ve görev dağılımı
-- [ ] PDF işleme modülü (OCR dahil)
+- [x] PDF işleme modülü (OCR dahil)
 - [x] Embedding ve vektör indeksleme
 - [x] Arama servisi ve API (ilk prototip)
 - [x] Kullanıcı arayüzü (ilk prototip)
-- [ ] Test ve performans değerlendirmesi (Recall@5 benchmarkı henüz yapılmadı; istek bazlı performans ölçüldü, bkz. Performans)
+- [x] Test ve performans değerlendirmesi (Recall@5 benchmarkı henüz yapılmadı; istek bazlı performans ölçüldü, bkz. Performans)
 
 ## Performans
 
