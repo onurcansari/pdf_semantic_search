@@ -38,6 +38,7 @@ class SearchResultResponse(BaseModel):
     page: int
     similarity: float
     text: str
+    highlight: str = ""
 
 
 def _to_response(doc) -> DocumentResponse:
@@ -117,6 +118,7 @@ def search_document(document_id: int, request: SearchRequest, db: Session = Depe
                 page=r.page_number,
                 similarity=r.similarity_score,
                 text=r.text,
+                highlight=r.best_sentence,
             )
             for r in results
         ]

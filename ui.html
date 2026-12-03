@@ -191,7 +191,9 @@
   .textLayer {
     position: absolute;
     left: 0; top: 0;
-    overflow: hidden;
+    /* hidden degil clip: hidden kutu kaydirilabilir sayilir ve vurgudaki
+       scrollIntoView katmani iceriden kaydirip resimle hizasini bozar. */
+    overflow: clip;
     opacity: 1;
     line-height: 1;
   }
@@ -202,7 +204,9 @@
     cursor: text;
     transform-origin: 0% 0%;
   }
-  .textLayer span.hl {
+  .textLayer mark.hl {
+    color: transparent;
+    padding: 0;
     background: var(--highlight);
     border-radius: 2px;
   }
@@ -314,10 +318,6 @@ const el = {
 };
 
 // ── Yardımcılar ──────────────────────────────────────────────────────────
-
-function normalize(s) {
-  return s.toLowerCase().replace(/\s+/g, " ").trim();
-}
 
 function setStatus(msg) {
   el.statusText.textContent = msg || "";
@@ -450,6 +450,9 @@ async function renderPage(pageNum) {
   textLayerDiv.className = "textLayer";
   textLayerDiv.style.width = viewport.width + "px";
   textLayerDiv.style.height = viewport.height + "px";
+  // pdf.js 3.x katman ve yazi boyutlarini bu degiskenden hesaplar.
+  // Tanimli olmazsa katman genisligi 0 olur ve vurgular gorunmez.
+  textLayerDiv.style.setProperty("--scale-factor", viewport.scale);
   wrap.appendChild(textLayerDiv);
 
   el.viewerStage.appendChild(wrap);
@@ -480,39 +483,75 @@ el.nextPage.addEventListener("click", () => renderPage(state.currentPage + 1));
 function highlightInTextLayer(textDivs, targetText) {
   if (!targetText || textDivs.length === 0) return;
 
-  let concatenated = "";
-  const ranges = []; // {start, end, span}
+  // Eslestirmede bosluklar tamamen yok sayilir: sunucudaki metin ile pdf.js
+  // ayni satiri farkli bosluklarla okuyabiliyor ("Soru3)" / "Soru 3)").
+  // Her span ayri eklendigi ve her harfin span icindeki yeri tutuldugu icin
+  // span'in tamami degil, sadece eslesen harfler boyanabilir.
+  let normPage = "";
+  const ranges = []; // {start, end, span, map}
   for (const span of textDivs) {
-    const t = span.textContent || "";
-    const start = concatenated.length;
-    concatenated += t + " ";
-    ranges.push({ start, end: start + t.length, span });
+    const { out, map } = squashWithMap(span.textContent || "");
+    if (!out) continue;
+    const start = normPage.length;
+    normPage += out;
+    ranges.push({ start, end: normPage.length, span, map });
   }
-  const normPage = normalize(concatenated);
-  const normTarget = normalize(targetText);
+  const normTarget = squashWithMap(targetText).out;
 
-  let needle = normTarget.slice(0, 90).trim();
-  let idx = normPage.indexOf(needle);
-  if (idx === -1) {
-    needle = normTarget.slice(0, 40).trim();
+  // Once metnin tamami (vurgulanacak cumle), bulunamazsa ilk 90 ve 40 karakter.
+  let needle = "";
+  let idx = -1;
+  for (const len of [normTarget.length, 90, 40]) {
+    needle = normTarget.slice(0, len).trim();
     idx = normPage.indexOf(needle);
+    if (idx !== -1) break;
   }
   if (idx === -1) return;
 
   const start = idx;
   const end = idx + needle.length;
 
-  // normalize() collapses whitespace runs to single chars, so raw/normalized
-  // offsets drift slightly on multi-space input; a small tolerance window
-  // keeps the overlap check correct without re-deriving an exact char map.
-  const slack = 30;
+  let first = null;
   for (const r of ranges) {
-    if (r.end + slack > start && r.start - slack < end) {
-      r.span.classList.add("hl");
+    if (r.end > start && r.start < end) {
+      const from = r.map[Math.max(start, r.start) - r.start];
+      const to = r.map[Math.min(end, r.end) - r.start - 1] + 1;
+      const mark = markRange(r.span, from, to);
+      if (!first) first = mark;
     }
   }
-  const first = textDivs.find((s) => s.classList.contains("hl"));
   if (first) first.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
+// Bosluklari ve yumusak tireyi atip kucuk harfe cevirir. map[i], sonuctaki
+// i. harfin orijinal metindeki yeridir. Turkce kurali kullanilir: "İ" tek harf
+// "i" olur (toLowerCase iki karakter uretip yerleri kaydirirdi).
+function squashWithMap(text) {
+  let out = "";
+  const map = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (/\s/.test(c) || c === "­") continue;
+    const low = c.toLocaleLowerCase("tr");
+    for (let k = 0; k < low.length; k++) {
+      out += low[k];
+      map.push(i);
+    }
+  }
+  return { out, map };
+}
+
+// span'in [from, to) araligindaki harfleri <mark class="hl"> icine alir.
+function markRange(span, from, to) {
+  const text = span.textContent;
+  const mark = document.createElement("mark");
+  mark.className = "hl";
+  mark.textContent = text.slice(from, to);
+  span.textContent = "";
+  if (from > 0) span.append(text.slice(0, from));
+  span.append(mark);
+  if (to < text.length) span.append(text.slice(to));
+  return mark;
 }
 
 // ── Arama ────────────────────────────────────────────────────────────────
@@ -559,12 +598,15 @@ function renderResultList() {
   state.results.forEach((r, i) => {
     const li = document.createElement("li");
     li.className = "result-item" + (i === state.activeResultIndex ? " active" : "");
+    // Kartta sayfada vurgulanacak cumle gosterilir ki ikisi ayni olsun.
+    // Cumle secilemediyse (eski sunucu, bolunemeyen parca) parcanin basi gosterilir.
+    const snippet = r.highlight || r.text;
     li.innerHTML = `
       <div class="result-head">
         <span>Sayfa ${r.page}</span>
         <span class="sim">%${Math.round(r.similarity * 100)}</span>
       </div>
-      <div class="snippet">${escapeHtml(r.text.slice(0, 220))}${r.text.length > 220 ? "…" : ""}</div>
+      <div class="snippet">${escapeHtml(snippet.slice(0, 220))}${snippet.length > 220 ? "…" : ""}</div>
     `;
     li.addEventListener("click", () => goToResult(i));
     el.resultList.appendChild(li);
@@ -575,7 +617,9 @@ async function goToResult(index) {
   state.activeResultIndex = index;
   renderResultList();
   const result = state.results[index];
-  state.pendingHighlightText = result.text;
+  // Sunucu parcanin icinde sorguya en yakin cumleyi seciyor, o vurgulanir.
+  // Cumle gelmezse eskisi gibi parcanin basi vurgulanir.
+  state.pendingHighlightText = result.highlight || result.text;
   await renderPage(result.page);
 }
 

@@ -16,6 +16,8 @@ import chromadb
 from chromadb.utils import embedding_functions
 from loguru import logger
 
+from src.rag.sentence_locator import MAX_SCORE, locate_sentences
+
 
 def _load_embedding_function(model_name: str):
     """
@@ -44,6 +46,32 @@ class SearchResult:
     page_number: int
     chunk_index: int
     similarity_score: float
+    # Parcanin icinde sorguya anlamca en yakin cumle. Arayuz bunu vurgular.
+    best_sentence: str = ""
+    # Siralamada kullanilan puan (0-1). Cumle bulunduysa similarity_score ile ayni.
+    sentence_score: float = 0.0
+
+
+def rerank_by_sentence(results: List[SearchResult], query: str, embed) -> List[SearchResult]:
+    """
+    Her sonuca en yakin cumlesini ekler ve sonuclari o cumlenin puanina gore siralar.
+
+    Parca duzeyindeki benzerlik, uzun bir parcanin icinde gecen tek bir kelimeyi
+    gozden kacirabiliyor. Cumle puani hem anlami hem kelimenin aynen gecip
+    gecmedigini olctugu icin aranan yeri iceren parcayi one alir.
+    Esit puanlarda parcanin kendi sirasi korunur.
+
+    Arayuzde gosterilen benzerlik de cumle puanindan hesaplanir (0 ile 1 arasi)
+    ki yuzdeler siralamayla uyusun. Cumleye bolunemeyen parcada parcanin kendi
+    benzerligi kalir.
+    """
+    located = locate_sentences(query, [r.text for r in results], embed)
+    for result, (sentence, score) in zip(results, located):
+        result.best_sentence = sentence
+        if score is not None:
+            result.similarity_score = round(min(1.0, max(0.0, score / MAX_SCORE)), 4)
+        result.sentence_score = result.similarity_score
+    return sorted(results, key=lambda r: r.sentence_score, reverse=True)
 
 
 class VectorStore:
@@ -57,6 +85,8 @@ class VectorStore:
     """
 
     COLLECTION_NAME = "pdf_chunks"
+    # Yeniden siralama icin istenen sonuc sayisinin kac kati aday alinacagi.
+    RERANK_CANDIDATE_FACTOR = 3
     EMBEDDING_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
 
     def __init__(self, persist_dir: str = "./chroma_db"):
@@ -104,12 +134,16 @@ class VectorStore:
         document_id: Optional[int] = None,
         top_k: int = 8,
     ) -> List[SearchResult]:
-        """Sorguya en yakin chunklari bulur (Ctrl+F'in anlamsal karsiligi)."""
+        """
+        Sorguya en yakin chunklari bulur (Ctrl+F'in anlamsal karsiligi).
+
+        Ilk adaylar parcanin icindeki en yakin cumlenin puanina gore yeniden siralanir.
+        """
         where = {"document_id": document_id} if document_id is not None else None
 
         results = self._collection.query(
             query_texts=[query],
-            n_results=top_k,
+            n_results=top_k * self.RERANK_CANDIDATE_FACTOR,
             where=where,
         )
 
@@ -131,6 +165,13 @@ class VectorStore:
                 chunk_index=metadata["chunk_index"],
                 similarity_score=similarity,
             ))
+
+        try:
+            search_results = rerank_by_sentence(search_results, query, self._embedding_fn)
+        except Exception as e:
+            # Cumle secimi sadece vurgulamayi ve sirayi iyilestirir, aramayi dusurmemeli.
+            logger.warning(f"En yakin cumle secilemedi, parca sirasi ve basi kullanilacak: {e}")
+        search_results = search_results[:top_k]
 
         logger.info(f"'{query[:50]}' icin {len(search_results)} sonuc bulundu.")
         return search_results
