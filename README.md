@@ -37,7 +37,7 @@ flowchart LR
 2. **Parçalara bölme:** Metin, birbiriyle kısmen örtüşen küçük parçalara ayrılır. Her parça belge ve sayfa bilgisiyle saklanır.
 3. **Embedding:** Her parça, çok dilli bir `sentence-transformers` modeliyle anlamını temsil eden bir vektöre dönüştürülür.
 4. **İndeksleme:** Vektörler ChromaDB'ye kaydedilir.
-5. **Arama:** Sorgu da vektöre çevrilir ve kosinüs benzerliğiyle en yakın parçalar bulunur. Anahtar kelime (BM25) ile hibrit arama henüz eklenmedi.
+5. **Arama:** Sorgu da vektöre çevrilir ve kosinüs benzerliğiyle en yakın parçalar bulunur. Aynı sorgu kelime tabanlı BM25 aramasıyla da sıralanır ve iki sıralama Reciprocal Rank Fusion ile birleştirilir. Öne çıkan parçalar, içlerindeki sorguya en yakın cümlenin puanına göre yeniden sıralanır.
 6. **Arayüz:** En alakalı sonuca tıklandığında PDF o sayfaya gider ve eşleşen metin vurgulanır (pdf.js).
 
 ## Kullanılan Teknolojiler
