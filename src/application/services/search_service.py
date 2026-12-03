@@ -2,6 +2,7 @@
 SearchService
 PDF yukleme, indeksleme ve anlamsal arama ("semantic Ctrl+F") is mantigi.
 """
+import os
 from typing import List, Optional
 
 from loguru import logger
@@ -48,6 +49,11 @@ class SearchService:
             chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=saved.id)
             self._vector_store.add_chunks(chunks, document_id=saved.id)
 
+            if self._repo.get_by_id(saved.id) is None:
+                # Belge islenirken silindi. Parcalari geride birakma.
+                self._vector_store.delete_by_document(saved.id)
+                raise ValueError("Belge islenirken silindi.")
+
             self._repo.update_status(
                 saved.id,
                 DocumentStatus.COMPLETED,
@@ -82,5 +88,18 @@ class SearchService:
         return self._repo.get_by_id(document_id)
 
     def delete_document(self, document_id: int) -> None:
+        """Belgeyi, parcalarini ve (baska kayit kullanmiyorsa) PDF dosyasini siler."""
+        document = self._repo.get_by_id(document_id)
         self._vector_store.delete_by_document(document_id)
         self._repo.delete(document_id)
+        if document is None or not document.file_path:
+            return
+        # Eski surumde ayni adli yuklemeler ayni dosyayi paylasiyordu.
+        if any(d.file_path == document.file_path for d in self._repo.get_all()):
+            return
+        try:
+            os.remove(document.file_path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning(f"PDF dosyasi silinemedi, kayit yine de silindi: {e}")
