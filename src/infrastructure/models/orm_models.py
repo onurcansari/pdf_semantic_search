@@ -16,5 +16,13 @@ class DocumentModel(Base):
     file_size_bytes = Column(Integer, default=0)
     total_pages = Column(Integer, default=0)
     chunk_count = Column(Integer, default=0)
+    # Standartlar ve raporlar ayni tabloda, bu kolonla ayrilir.
+    role = Column(String, default="REPORT", index=True)
     status = Column(String, default="PENDING")
+
+    # Standarda ozgu kunye (raporlarda NULL kalir)
+    standard_code = Column(String, nullable=True)
+    standard_version = Column(String, nullable=True)
+    issuing_body = Column(String, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)

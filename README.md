@@ -41,6 +41,25 @@ flowchart LR
 6. **Arayüz:** En alakalı sonuca tıklandığında PDF o sayfaya gider ve eşleşen metin vurgulanır (pdf.js).
 7. **Yapay zekâya sor (isteğe bağlı):** Kullanıcı sayfada anlamadığı bir kısmı seçip ya da sayfa hakkında soru yazıp Gemini'den sade Türkçe bir açıklama alabilir. Sayfanın metni ve soru modele gönderilir. Kurulum için bkz. [5. Yapay zekâ ile soru sorma](#5-yapay-zekâ-ile-soru-sorma-isteğe-bağlı).
 
+## Belge rolleri ve arama kapsamları
+
+Her belge yüklenirken bir rol alır:
+
+- **Rapor** (`REPORT`, varsayılan) — incelenen belge
+- **Standart** (`STANDARD`) — referans alınan belge. İsteğe bağlı künye alanları vardır: kod (`standard_code`), sürüm (`standard_version`), yayınlayan kurum (`issuing_body`). Listede künyesiyle gösterilir, örn. `ISO 9001 --- Kalite Yönetim Sistemleri (2015)`.
+
+İkisi aynı tabloda ve aynı vektör koleksiyonunda durur; rol her parçanın metadata'sında da saklanır. Arayüzdeki **Arama kapsamı** seçimiyle üç şekilde arama yapılabilir:
+
+| Kapsam | Ne yapar |
+|---|---|
+| Açık doküman içinde | Seçili PDF'te anlamsal Ctrl+F |
+| Tüm standartlarda | Aranan maddenin hangi standardın hangi sayfasında geçtiğini, standardı bilmeden bulur |
+| Tüm dokümanlarda | Standart ve raporların hepsinde arar |
+
+Sonuç başka bir belgedense, tıklandığında o belge açılır, ilgili sayfaya gidilir ve cümle vurgulanır. Üst satırdaki özet (standart / rapor / indeksli parça sayısı) `/api/documents/stats` uç noktasından gelir.
+
+Bu özellikten önce oluşturulmuş `pdf_search.db` dosyalarına eksik kolonlar uygulama açılışında otomatik eklenir; eski belgeler rapor sayılır. Eski parçalara rol bilgisi de ilk rol filtreli aramada eklenir, yeniden indeksleme gerekmez.
+
 ## Kullanılan Teknolojiler
 
 | Katman | Teknoloji |
@@ -133,13 +152,19 @@ Varsayılan model `gemini-3.8-flash`. Bu model yoğunken ya da kotası dolunca `
 python -m pytest tests/ -v
 ```
 
+`tests/test_api.py` uçtan uca API testleridir (yükleme, roller, üç arama kapsamı, istatistik, silme ve arayüzün okuduğu alan adları). Kendi geçici SQLite dosyasını, ChromaDB dizinini ve test PDF'lerini kullanır; proje kökündeki `pdf_search.db` ve `chroma_db`'ye dokunmaz. Embedding modelini yüklediği için daha yavaştır. Sadece hızlı birim testleri için:
+
+```bash
+python -m pytest tests/ --ignore=tests/test_api.py -q
+```
+
 ## Proje yapısı
 ```
 pdf-semantic-search/
 ├── src/
-│   ├── domain/          # Document entity, repository interface
+│   ├── domain/          # Document entity (rol + künye), repository interface
 │   ├── infrastructure/  # SQLAlchemy ORM, repository implementasyonu
-│   ├── application/     # SearchService (yukleme + arama is mantigi)
+│   ├── application/     # SearchService (yukleme, uc arama kapsami, istatistik)
 │   ├── api/             # FastAPI route'lari
 │   └── rag/             # PDF okuma, chunking, ChromaDB vektor arama
 ├── tests/               # Unit testler
@@ -157,8 +182,10 @@ bir Flutter istemcisi var. Kurulum ve çalıştırma adımları için
 ## API özeti
 | Method | Endpoint | Açıklama |
 |---|---|---|
-| POST | `/api/documents/upload` | PDF yükle ve indeksle |
-| GET | `/api/documents/` | Yüklenen dokümanları listele |
+| POST | `/api/documents/upload` | PDF yükle ve indeksle (`role`, isteğe bağlı künye alanları) |
+| GET | `/api/documents/` | Yüklenen dokümanları listele (`?role=STANDARD` / `REPORT`) |
+| GET | `/api/documents/stats` | Standart / rapor / indeksli parça sayıları |
+| POST | `/api/documents/search` | Tüm dokümanlarda arama (`role` ile tek role daraltılır) |
 | GET | `/api/documents/{id}` | Doküman detayı |
 | GET | `/api/documents/{id}/file` | Ham PDF dosyası (görüntüleyici için) |
 | POST | `/api/documents/{id}/search` | Doküman içinde anlamsal arama |

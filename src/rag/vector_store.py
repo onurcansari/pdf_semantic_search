@@ -17,6 +17,7 @@ import numpy as np
 from chromadb.utils import embedding_functions
 from loguru import logger
 
+from src.domain.entities.document import DocumentRole
 from src.rag.lexical_index import BM25Index, reciprocal_rank_fusion
 from src.rag.sentence_locator import MAX_SCORE, candidate_units, locate_sentences, locate_with_vectors
 
@@ -52,6 +53,8 @@ class SearchResult:
     best_sentence: str = ""
     # Siralamada kullanilan puan (0-1). Cumle bulunduysa similarity_score ile ayni.
     sentence_score: float = 0.0
+    # Parcanin ait oldugu belgenin rolu (STANDARD / REPORT).
+    role: str = DocumentRole.REPORT.value
 
 
 def rerank_by_sentence(
@@ -88,8 +91,14 @@ class VectorStore:
 
     Kullanim:
         store = VectorStore()
-        store.add_chunks(chunks, document_id=1)
+        store.add_chunks(chunks, document_id=1, role=DocumentRole.STANDARD)
+
+        # Tek belge icinde (anlamsal Ctrl+F)
         results = store.search("motor bakim periyodu nedir", document_id=1, top_k=5)
+
+        # Tum standartlarda / tum belgelerde
+        store.search("motor bakim periyodu nedir", role=DocumentRole.STANDARD)
+        store.search("motor bakim periyodu nedir")
     """
 
     COLLECTION_NAME = "pdf_chunks"
@@ -119,13 +128,19 @@ class VectorStore:
             embedding_function=self._embedding_fn,
             metadata={"hnsw:space": "cosine"},
         )
-        # document_id -> (parca kimlikleri, metinler, metadata, BM25 dizini,
+        # (document_id, rol) -> (parca kimlikleri, metinler, metadata, BM25 dizini,
         # normalize edilmis parca vektorleri). Ilk aramada kurulur, belge
         # eklenince ya da silinince bosaltilir.
-        self._lexical: Dict[Optional[int], Tuple[list, list, list, BM25Index, np.ndarray]] = {}
+        self._lexical: Dict[
+            Tuple[Optional[int], Optional[str]], Tuple[list, list, list, BM25Index, np.ndarray]
+        ] = {}
+        # Rol bilgisinden once indekslenmis parcalarin metadata'si bir kez tamamlanir.
+        self._roles_backfilled = False
         logger.info(f"VectorStore hazir. Koleksiyon: {self.COLLECTION_NAME}")
 
-    def add_chunks(self, chunks: list, document_id: int) -> None:
+    def add_chunks(
+        self, chunks: list, document_id: int, role: DocumentRole = DocumentRole.REPORT
+    ) -> None:
         """Chunklari ChromaDB'ye ekler. Ayni dokumana ait eski chunklari once siler."""
         if not chunks:
             logger.warning("Eklenecek chunk yok.")
@@ -139,6 +154,7 @@ class VectorStore:
         metadatas = [
             {
                 "document_id": document_id,
+                "role": role.value,
                 "page_number": c.page_number,
                 "chunk_index": c.chunk_index,
             }
@@ -155,7 +171,54 @@ class VectorStore:
 
         self._store_sentences([(c.chunk_id, document_id, c.text) for c in chunks])
 
-        logger.info(f"document_id={document_id}: {len(chunks)} chunk ChromaDB'ye eklendi.")
+        logger.info(
+            f"document_id={document_id} (role={role.value}): {len(chunks)} chunk ChromaDB'ye eklendi."
+        )
+
+    @staticmethod
+    def _build_where(
+        document_id: Optional[int],
+        role: Optional[DocumentRole],
+    ) -> Optional[dict]:
+        """
+        Chroma'nin where sozdizimi tek kosulu duz kabul eder, iki veya daha
+        fazlasini $and ile sarmak zorunludur; duz sozluk ile iki anahtar
+        gondermek hata verir.
+        """
+        clauses = []
+        if document_id is not None:
+            clauses.append({"document_id": document_id})
+        if role is not None:
+            clauses.append({"role": role.value})
+
+        if not clauses:
+            return None
+        if len(clauses) == 1:
+            return clauses[0]
+        return {"$and": clauses}
+
+    def _backfill_roles(self) -> None:
+        """
+        Rol ozelliginden once indekslenmis parcalarin metadata'sinda "role"
+        yok; rol filtresi onlari hic bulamazdi. O zamanki belgelerin hepsi
+        rapor oldugu icin bu parcalara REPORT yazilir. Process basina bir kez.
+        """
+        if self._roles_backfilled:
+            return
+        try:
+            stored = self._collection.get(include=["metadatas"])
+            ids = [i for i, m in zip(stored["ids"], stored["metadatas"]) if "role" not in (m or {})]
+            metas = [
+                {**(m or {}), "role": DocumentRole.REPORT.value}
+                for m in stored["metadatas"] if "role" not in (m or {})
+            ]
+            for i in range(0, len(ids), 500):
+                self._collection.update(ids=ids[i:i + 500], metadatas=metas[i:i + 500])
+            if ids:
+                logger.info(f"{len(ids)} eski parcaya rol bilgisi (REPORT) eklendi.")
+            self._roles_backfilled = True
+        except Exception as e:
+            logger.warning(f"Eski parcalara rol eklenemedi (rol filtresi onlari atlayabilir): {e}")
 
     def _store_sentences(self, items: list) -> Dict[str, Tuple[list, list]]:
         """
@@ -227,15 +290,20 @@ class VectorStore:
         query: str,
         document_id: Optional[int] = None,
         top_k: int = 8,
+        role: Optional[DocumentRole] = None,
     ) -> List[SearchResult]:
         """
         Sorguya en yakin chunklari bulur (Ctrl+F'in anlamsal karsiligi).
 
+        document_id verilirse yalnizca o belgede, role verilirse yalnizca o
+        roldeki belgelerde arar; hicbiri verilmezse tum belgelerde arar.
+
         Hibrit arama: vektor benzerligi ve kelime eslesmesi (BM25) ayri ayri
         siralanip birlestirilir, ilk adaylar cumle puanina gore yeniden siralanir.
         """
-        where = {"document_id": document_id} if document_id is not None else None
-        ids, texts, metadatas, lexical, chunk_vectors = self._lexical_index(document_id, where)
+        if role is not None:
+            self._backfill_roles()
+        ids, texts, metadatas, lexical, chunk_vectors = self._lexical_index(document_id, role)
         if not ids:
             return []
 
@@ -267,6 +335,7 @@ class VectorStore:
                 document_id=metadata["document_id"],
                 page_number=metadata["page_number"],
                 chunk_index=metadata["chunk_index"],
+                role=metadata.get("role", DocumentRole.REPORT.value),
                 # Sadece kelime aramasinin buldugu parcanin vektor benzerligi bilinmez.
                 # Cumle puani bulunursa zaten onunla degistirilir.
                 similarity_score=dense_similarity.get(chunk_id, 0.0),
@@ -283,17 +352,19 @@ class VectorStore:
         logger.info(f"'{query[:50]}' icin {len(search_results)} sonuc bulundu.")
         return search_results
 
-    def _lexical_index(self, document_id: Optional[int], where: Optional[dict]):
-        """Belgenin parcalarini, BM25 dizinini ve parca vektorlerini dondurur, ilk seferde kurar."""
-        if document_id not in self._lexical:
+    def _lexical_index(self, document_id: Optional[int], role: Optional[DocumentRole]):
+        """Kapsamdaki parcalari, BM25 dizinini ve parca vektorlerini dondurur, ilk seferde kurar."""
+        key = (document_id, role.value if role is not None else None)
+        if key not in self._lexical:
+            where = self._build_where(document_id, role)
             stored = self._collection.get(where=where, include=["documents", "metadatas"])
             texts = stored["documents"] or []
             vectors = self._read_chunk_vectors(stored["ids"], texts, where)
             vectors = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
-            self._lexical[document_id] = (
+            self._lexical[key] = (
                 stored["ids"], texts, stored["metadatas"], BM25Index(texts), vectors
             )
-        return self._lexical[document_id]
+        return self._lexical[key]
 
     def _read_chunk_vectors(self, ids: list, texts: list, where: Optional[dict]) -> np.ndarray:
         """

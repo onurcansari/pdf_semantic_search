@@ -2,7 +2,7 @@
 from abc import ABC, abstractmethod
 from typing import List, Optional
 
-from src.domain.entities.document import Document, DocumentStatus
+from src.domain.entities.document import Document, DocumentRole, DocumentStatus
 
 
 class IDocumentRepository(ABC):
@@ -16,7 +16,7 @@ class IDocumentRepository(ABC):
         ...
 
     @abstractmethod
-    def get_all(self) -> List[Document]:
+    def get_all(self, role: Optional[DocumentRole] = None) -> List[Document]:
         ...
 
     @abstractmethod
