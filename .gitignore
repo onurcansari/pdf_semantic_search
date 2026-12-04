@@ -12,6 +12,9 @@ uploads/
 .envrc
 # VS Code
 .vscode/
+# JetBrains (Android Studio, PyCharm)
+.idea/
+*.iml
 
 # === Byte-compiled / optimized / DLL files ===
 __pycache__/
