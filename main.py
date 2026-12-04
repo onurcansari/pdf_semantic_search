@@ -2,11 +2,16 @@
 PDF Semantic Search ("Anlamsal Ctrl+F")
 Ana uygulama dosyasi. Buradan baslatilir.
 """
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from loguru import logger
 
+# GEMINI_API_KEY gibi ayarlar repoya girmeyen .env dosyasindan okunur.
+load_dotenv()
+
+from src.api.routes.assistant_router import router as assistant_router
 from src.api.routes.documents_router import router as documents_router
 from src.infrastructure.database.connection import create_tables
 from src.rag.vector_store import get_vector_store
@@ -25,6 +30,7 @@ app.add_middleware(
 )
 
 app.include_router(documents_router)
+app.include_router(assistant_router)
 
 
 @app.on_event("startup")

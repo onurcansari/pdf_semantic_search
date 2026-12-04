@@ -39,6 +39,7 @@ flowchart LR
 4. **İndeksleme:** Vektörler ChromaDB'ye kaydedilir.
 5. **Arama:** Sorgu da vektöre çevrilir ve kosinüs benzerliğiyle en yakın parçalar bulunur. Aynı sorgu kelime tabanlı BM25 aramasıyla da sıralanır ve iki sıralama Reciprocal Rank Fusion ile birleştirilir. Öne çıkan parçalar, içlerindeki sorguya en yakın cümlenin puanına göre yeniden sıralanır.
 6. **Arayüz:** En alakalı sonuca tıklandığında PDF o sayfaya gider ve eşleşen metin vurgulanır (pdf.js).
+7. **Yapay zekâya sor (isteğe bağlı):** Kullanıcı sayfada anlamadığı bir kısmı seçip ya da sayfa hakkında soru yazıp Gemini'den sade Türkçe bir açıklama alabilir. Sayfanın metni ve soru modele gönderilir. Kurulum için bkz. [5. Yapay zekâ ile soru sorma](#5-yapay-zekâ-ile-soru-sorma-isteğe-bağlı).
 
 ## Belge rolleri ve arama kapsamları
 
@@ -131,6 +132,21 @@ Tarayıcıda aç: http://127.0.0.1:8000
 http://127.0.0.1:8000/docs
 ```
 
+### 5. Yapay zekâ ile soru sorma (isteğe bağlı)
+Arayüzdeki **Sor** sekmesi Google Gemini API'sini kullanır. Anahtar tanımlı değilse sekme görünmez ve uygulama internetsiz çalışmaya devam eder.
+
+1. [Google AI Studio](https://aistudio.google.com/api-keys) üzerinden ücretsiz bir API anahtarı alın.
+2. Proje klasöründe `.env` adında bir dosya oluşturup içine şu satırı yazın:
+   ```
+   GEMINI_API_KEY=anahtarınız
+   ```
+   `.env` dosyası `.gitignore`'dadır, repoya girmez. Anahtarınızı commit etmeyin ve paylaşmayın.
+3. Sunucuyu yeniden başlatın (`--reload`, `.env` değişikliğini görmez).
+
+Varsayılan model `gemini-3.8-flash`. Bu model yoğunken ya da kotası dolunca `gemini-3.5-flash-lite` denenir. İkisi de `.env` içinde `GEMINI_MODEL` ve `GEMINI_FALLBACK_MODEL` ile değiştirilebilir.
+
+> **Not:** Ücretsiz katmanda gönderilen metinler Google tarafından ürünlerini geliştirmek için kullanılabilir. Gizli ya da kişisel belgelerde bu özelliği kullanmayın.
+
 ## Testleri çalıştır
 ```bash
 python -m pytest tests/ -v
@@ -174,6 +190,8 @@ bir Flutter istemcisi var. Kurulum ve çalıştırma adımları için
 | GET | `/api/documents/{id}/file` | Ham PDF dosyası (görüntüleyici için) |
 | POST | `/api/documents/{id}/search` | Doküman içinde anlamsal arama |
 | DELETE | `/api/documents/{id}` | Dokümanı ve vektörlerini sil |
+| GET | `/api/assistant/status` | Yapay zekâ özelliği açık mı (anahtar tanımlı mı) |
+| POST | `/api/assistant/ask` | Bir sayfa ya da seçilen kısım hakkında yapay zekâya soru sor |
 
 ## Temel Kaynaklar
 

@@ -198,6 +198,59 @@
 
   .empty-hint { color: var(--text-dim); font-size: 12.5px; padding: 6px 2px; }
 
+  /* Ara / Sor sekmeleri. Yapay zeka kapaliysa sekmeler hic gorunmez. */
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .tabs[hidden] { display: none; }
+  .tab {
+    border: none; background: transparent; color: var(--text-dim); cursor: pointer;
+    padding: 6px 12px; font-size: 13px; font-weight: 600;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .tab-panel[hidden] { display: none; }
+  .tabs:not([hidden]) ~ #searchPanel h2 { display: none; }
+
+  .ask-context { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
+  .ask-selection {
+    position: relative; font-size: 12.5px; line-height: 1.45;
+    border-left: 3px solid var(--highlight); background: var(--bg);
+    border-radius: 6px; padding: 6px 28px 6px 8px; margin-bottom: 8px;
+    max-height: 96px; overflow-y: auto;
+  }
+  .ask-selection[hidden] { display: none; }
+  .ask-selection button {
+    position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; padding: 0;
+    border: none; border-radius: 4px; background: transparent; color: var(--text-dim);
+    cursor: pointer; font-size: 15px; line-height: 1;
+  }
+  .ask-selection button:hover { color: var(--text); background: var(--border); }
+  .ask-row { display: flex; gap: 6px; margin-bottom: 10px; align-items: flex-end; }
+  .ask-row textarea {
+    flex: 1; resize: vertical; min-height: 38px; max-height: 140px;
+    padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+  }
+  .ask-row textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #askLog { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
+  .ask-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.5; }
+  .ask-item .ask-q { font-weight: 600; margin-bottom: 6px; }
+  .ask-item .ask-meta { font-size: 11px; color: var(--text-dim); margin-bottom: 4px; }
+  .ask-item .ask-a p { margin: 0 0 6px; }
+  .ask-item .ask-a ul { margin: 0 0 6px; padding-left: 18px; }
+  .ask-item .ask-a.pending { color: var(--text-dim); font-style: italic; }
+  .ask-item .ask-a.error { color: var(--danger); }
+  .ask-note { font-size: 11px; color: var(--text-dim); margin: 6px 0 0; }
+
+  /* Metin secilince secimin yaninda cikan Sor dugmesi. */
+  .select-ask {
+    position: fixed; z-index: 10; display: none;
+    padding: 5px 12px; border-radius: 999px; border: none;
+    background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.25);
+  }
+
   .viewer {
     flex: 1;
     display: flex;
@@ -327,20 +380,39 @@
       <ul id="docList"></ul>
     </div>
     <div class="search-section">
-      <h2>Ara</h2>
-      <label class="inline-label" for="scopeSelect">Arama kapsamı</label>
-      <div class="field-row">
-        <select id="scopeSelect">
-          <option value="document">Açık doküman içinde</option>
-          <option value="standards">Tüm standartlarda</option>
-          <option value="all">Tüm dokümanlarda</option>
-        </select>
+      <div class="tabs" id="tabs" role="tablist" hidden>
+        <button class="tab active" type="button" role="tab" data-tab="search" aria-selected="true">Ara</button>
+        <button class="tab" type="button" role="tab" data-tab="ask" aria-selected="false">Sor</button>
       </div>
-      <div class="search-row">
-        <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" />
-        <button id="searchBtn">Ara</button>
+      <div class="tab-panel" id="searchPanel">
+        <h2>Ara</h2>
+        <label class="inline-label" for="scopeSelect">Arama kapsamı</label>
+        <div class="field-row">
+          <select id="scopeSelect">
+            <option value="document">Açık doküman içinde</option>
+            <option value="standards">Tüm standartlarda</option>
+            <option value="all">Tüm dokümanlarda</option>
+          </select>
+        </div>
+        <div class="search-row">
+          <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" />
+          <button id="searchBtn">Ara</button>
+        </div>
+        <ul id="resultList"></ul>
       </div>
-      <ul id="resultList"></ul>
+      <div class="tab-panel" id="askPanel" hidden>
+        <div class="ask-context" id="askContext">Önce bir doküman seç.</div>
+        <div class="ask-selection" id="askSelection" hidden>
+          <span id="askSelectionText"></span>
+          <button type="button" id="askSelectionClear" title="Seçimi kaldır" aria-label="Seçimi kaldır">&times;</button>
+        </div>
+        <div class="ask-row">
+          <textarea id="askInput" rows="2" placeholder="Anlamadığın yeri sor (örn. bu cümle ne anlatıyor?)" disabled></textarea>
+          <button id="askBtn" class="btn" type="button" disabled>Sor</button>
+        </div>
+        <ul id="askLog"></ul>
+        <p class="ask-note">Soru ve sayfa metni yapay zekâ servisine (Gemini) gönderilir. Gizli belgelerde kullanmayın.</p>
+      </div>
     </div>
   </aside>
 
@@ -362,6 +434,8 @@
   </main>
 </div>
 
+<button class="select-ask" id="selectAskBtn" type="button">Sor</button>
+
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
@@ -376,9 +450,23 @@ const state = {
   activeResultIndex: -1,
   pendingHighlightText: null,
   scope: "document",  // document | standards | all
+  assistantEnabled: false,
+  askSelection: null,  // {text, page}: Sor icin secilen kisim
+  asking: false,
 };
 
 const el = {
+  tabs: document.getElementById("tabs"),
+  searchPanel: document.getElementById("searchPanel"),
+  askPanel: document.getElementById("askPanel"),
+  askContext: document.getElementById("askContext"),
+  askSelection: document.getElementById("askSelection"),
+  askSelectionText: document.getElementById("askSelectionText"),
+  askSelectionClear: document.getElementById("askSelectionClear"),
+  askInput: document.getElementById("askInput"),
+  askBtn: document.getElementById("askBtn"),
+  askLog: document.getElementById("askLog"),
+  selectAskBtn: document.getElementById("selectAskBtn"),
   fileInput: document.getElementById("fileInput"),
   uploadBox: document.getElementById("uploadBox"),
   uploadLabel: document.getElementById("uploadLabel"),
@@ -511,6 +599,7 @@ function resetViewer() {
   el.placeholder.style.display = "";
   el.pageIndicator.textContent = "-";
   el.openDocTitle.textContent = "";
+  resetAsk();
   setStatus("");
 }
 
@@ -568,6 +657,7 @@ async function openPdf(id) {
 
   state.currentDocId = id;
   renderDocList();
+  resetAsk();
   el.placeholder.style.display = "none";
 
   const doc = state.documents.find((d) => d.id === id);
@@ -580,6 +670,8 @@ async function openPdf(id) {
   state.pdfDoc = await loadingTask.promise;
   state.totalPages = state.pdfDoc.numPages;
   state.currentPage = 1;
+  el.askInput.disabled = false;
+  el.askBtn.disabled = false;
   setStatus("");
 }
 
@@ -600,6 +692,8 @@ async function renderPage(pageNum) {
   if (!state.pdfDoc) return;
   state.currentPage = Math.max(1, Math.min(pageNum, state.totalPages));
   el.pageIndicator.textContent = `Sayfa ${state.currentPage} / ${state.totalPages}`;
+  hideSelectAsk();
+  renderAskContext();
 
   const page = await state.pdfDoc.getPage(state.currentPage);
   const nativeViewport = page.getViewport({ scale: 1 });
@@ -833,8 +927,194 @@ async function goToResult(index) {
   }
 }
 
+// ── Yapay zekâya sor ─────────────────────────────────────────────────────
+// Iki yol var: sayfada metin secip cikan "Sor" dugmesine basmak ya da Sor
+// sekmesine dogrudan soru yazmak. Ikisinde de o sayfanin metni sunucuda
+// PDF'ten okunup yapay zekaya gonderilir. Ozellik sunucuda anahtar yoksa
+// kapalidir ve sekmeler hic gorunmez.
+
+const MAX_SELECTION_CHARS = 2000;
+
+async function initAssistant() {
+  try {
+    const { enabled } = await api("/api/assistant/status");
+    state.assistantEnabled = enabled;
+  } catch (_) {
+    state.assistantEnabled = false;  // eski sunucu: ozellik yok
+  }
+  el.tabs.hidden = !state.assistantEnabled;
+}
+
+function showTab(name) {
+  for (const tab of el.tabs.querySelectorAll(".tab")) {
+    const active = tab.dataset.tab === name;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active);
+  }
+  el.searchPanel.hidden = name !== "search";
+  el.askPanel.hidden = name !== "ask";
+}
+
+el.tabs.addEventListener("click", (e) => {
+  const tab = e.target.closest(".tab");
+  if (tab) showTab(tab.dataset.tab);
+});
+
+// Belge degisince ya da silinince soru bolumunu temizler.
+function resetAsk() {
+  state.askSelection = null;
+  el.askLog.innerHTML = "";
+  el.askInput.value = "";
+  el.askInput.disabled = true;
+  el.askBtn.disabled = true;
+  hideSelectAsk();
+  renderAskContext();
+}
+
+function renderAskContext() {
+  const sel = state.askSelection;
+  el.askSelection.hidden = !sel;
+  if (sel) el.askSelectionText.textContent = sel.text;
+  if (!state.currentDocId) {
+    el.askContext.textContent = "Önce bir doküman seç.";
+  } else if (sel) {
+    el.askContext.textContent = `Sayfa ${sel.page} içinden seçtiğin kısım hakkında soruluyor.`;
+  } else {
+    el.askContext.textContent =
+      `Sayfa ${state.currentPage} hakkında soruluyor. Bir kısmı sormak için sayfada metni seç.`;
+  }
+}
+
+el.askSelectionClear.addEventListener("click", () => {
+  state.askSelection = null;
+  renderAskContext();
+  el.askInput.focus();
+});
+
+// Sayfada metin secilince secimin altinda "Sor" dugmesi cikar.
+let selectionTimer = null;
+let pendingSelection = null;
+
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selectionTimer);
+  selectionTimer = setTimeout(updateSelectAsk, 150);
+});
+
+function updateSelectAsk() {
+  const sel = window.getSelection();
+  const text = sel && sel.rangeCount ? sel.toString().replace(/\s+/g, " ").trim() : "";
+  const node = sel && sel.anchorNode;
+  const inPage = node && (node.nodeType === 1 ? node : node.parentElement)?.closest(".textLayer");
+  if (!state.assistantEnabled || !state.currentDocId || !inPage || text.length < 2) {
+    hideSelectAsk();
+    return;
+  }
+  pendingSelection = { text: text.slice(0, MAX_SELECTION_CHARS), page: state.currentPage };
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  const btn = el.selectAskBtn;
+  btn.style.display = "block";
+  const left = Math.min(rect.right - btn.offsetWidth, window.innerWidth - btn.offsetWidth - 8);
+  const below = rect.bottom + 6 + btn.offsetHeight < window.innerHeight;
+  btn.style.left = Math.max(8, left) + "px";
+  btn.style.top = (below ? rect.bottom + 6 : rect.top - btn.offsetHeight - 6) + "px";
+}
+
+function hideSelectAsk() {
+  el.selectAskBtn.style.display = "none";
+  pendingSelection = null;
+}
+
+// mousedown'da secim kaybolmasin diye varsayilan davranis engellenir.
+el.selectAskBtn.addEventListener("mousedown", (e) => e.preventDefault());
+el.selectAskBtn.addEventListener("click", () => {
+  if (!pendingSelection) return;
+  state.askSelection = pendingSelection;
+  hideSelectAsk();
+  window.getSelection().removeAllRanges();
+  showTab("ask");
+  renderAskContext();
+  el.askInput.focus();
+});
+el.viewerStage.addEventListener("scroll", hideSelectAsk);
+
+el.askBtn.addEventListener("click", askQuestion);
+el.askInput.addEventListener("keydown", (e) => {
+  // Enter gonderir, Shift+Enter yeni satir.
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    askQuestion();
+  }
+});
+
+async function askQuestion() {
+  if (state.asking || !state.currentDocId) return;
+  const question = el.askInput.value.trim();
+  const sel = state.askSelection;
+  if (!question && !sel) {
+    el.askInput.focus();
+    return;
+  }
+  const docId = state.currentDocId;
+  const page = sel ? sel.page : state.currentPage;
+
+  const item = document.createElement("li");
+  item.className = "ask-item";
+  item.innerHTML = `
+    <div class="ask-meta"></div>
+    <div class="ask-q"></div>
+    <div class="ask-a pending">Cevap hazırlanıyor...</div>
+  `;
+  item.querySelector(".ask-meta").textContent =
+    sel ? `Sayfa ${page} · seçilen: "${truncate(sel.text, 80)}"` : `Sayfa ${page}`;
+  item.querySelector(".ask-q").textContent = question || "Bu kısmı sade bir dille açıklar mısın?";
+  el.askLog.prepend(item);
+  el.askLog.scrollTop = 0;
+
+  state.asking = true;
+  el.askBtn.disabled = true;
+  el.askBtn.textContent = "...";
+  const answerEl = item.querySelector(".ask-a");
+  try {
+    const { answer } = await api("/api/assistant/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document_id: docId, page, question, selection: sel ? sel.text : "" }),
+    });
+    if (docId !== state.currentDocId) return;  // bu arada belge degisti
+    answerEl.className = "ask-a";
+    answerEl.innerHTML = renderAnswer(answer);
+    el.askInput.value = "";
+  } catch (err) {
+    answerEl.className = "ask-a error";
+    answerEl.textContent = err.message;
+  } finally {
+    state.asking = false;
+    el.askBtn.disabled = !state.currentDocId;
+    el.askBtn.textContent = "Sor";
+  }
+}
+
+function truncate(s, n) {
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
+
+// Cevaptaki paragraflari, "- " ile baslayan maddeleri ve **kalin** yaziyi
+// gosterir. Metin once kacirilir, model HTML gonderse bile calismaz.
+function renderAnswer(text) {
+  const inline = (s) => escapeHtml(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  return text.trim().split(/\n\s*\n/).map((block) => {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.length && lines.every((l) => /^[-*•]\s+/.test(l))) {
+      return "<ul>" + lines.map((l) => `<li>${inline(l.replace(/^[-*•]\s+/, ""))}</li>`).join("") + "</ul>";
+    }
+    return `<p>${lines.map(inline).join("<br>")}</p>`;
+  }).join("");
+}
+
 // ── Başlangıç ────────────────────────────────────────────────────────────
 
+renderAskContext();
+initAssistant();
 loadDocuments().catch((err) => setStatus("Doküman listesi alınamadı: " + err.message));
 </script>
 </body>
