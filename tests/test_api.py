@@ -1,0 +1,438 @@
+"""
+Uctan uca API testleri.
+
+Belge rolleri (standart / rapor) ve uc arama kapsaminin (tek belge, tek rol,
+tum belgeler) HTTP katmanindan ChromaDB'ye kadar dogru calistigini dogrular.
+
+Izolasyon: testler kendi gecici SQLite dosyasini, kendi ChromaDB dizinini ve
+kendi uploads klasorunu kullanir; proje kokundeki pdf_search.db ve
+chroma_db'ye dokunulmaz. Test PDF'leri de burada uretilir, baska bir projeden
+dosya beklenmez.
+
+Not: bu dosya embedding modelini bellege yukler (ilk calistirmada saniyeler
+surer). Hizli geri bildirim icin yalnizca birim testleri kosturmak isterseniz:
+    pytest tests/ --ignore=tests/test_api.py
+"""
+import os
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+PDF_PAGES = [
+    "Section 1: Engine Maintenance Schedule. "
+    "The engine must undergo a full inspection every 500 flight hours. "
+    "Inspection records shall be retained for the life of the aircraft.",
+
+    "Section 2: Safety Equipment Requirements. "
+    "All personnel working near the aircraft must wear protective equipment. "
+    "Eye protection is mandatory during fueling operations.",
+
+    "Section 3: Vibration Testing Procedures. "
+    "Vibration levels on the turbine assembly must be measured at three axes. "
+    "Random vibration shall be applied for sixty minutes per axis.",
+]
+
+
+def _make_pdf(path: str) -> None:
+    """Sayfa basina bir bolum iceren kucuk bir PDF uretir."""
+    doc = pymupdf.open()
+    for text in PDF_PAGES:
+        page = doc.new_page()
+        page.insert_textbox(pymupdf.Rect(60, 60, 540, 400), text, fontsize=11)
+    doc.save(path)
+    doc.close()
+
+
+@pytest.fixture(scope="module")
+def pdf_path(tmp_path_factory) -> str:
+    path = str(tmp_path_factory.mktemp("pdfs") / "test_standard.pdf")
+    _make_pdf(path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("api")
+
+    # ChromaDB: singleton'i startup ondan once kuruyoruz ki uygulama proje
+    # kokundeki chroma_db'yi degil gecici dizini kullansin.
+    from src.rag import vector_store as vs
+    vs._singleton = vs.VectorStore(persist_dir=str(tmp / "chroma"))
+
+    # Yuklenen dosyalar da gecici dizine gitsin.
+    from src.api.routes import documents_router as dr
+    original_upload_dir = dr.UPLOAD_DIR
+    dr.UPLOAD_DIR = str(tmp / "uploads")
+    os.makedirs(dr.UPLOAD_DIR, exist_ok=True)
+
+    # Gecici SQLite + get_db override'i.
+    from src.infrastructure.database.connection import Base, get_db
+    from src.infrastructure.models import orm_models  # noqa: F401 (tablo kaydi)
+
+    engine = create_engine(
+        f"sqlite:///{tmp / 'test.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+    def override_get_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    import main
+
+    # startup'taki create_tables() proje kokunde gercek bir .db dosyasi
+    # olusturur; testte buna gerek yok, tablolari yukarida kendimiz kurduk.
+    original_create_tables = main.create_tables
+    main.create_tables = lambda: None
+    main.app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(main.app) as c:
+        yield c
+
+    main.app.dependency_overrides.clear()
+    main.create_tables = original_create_tables
+    dr.UPLOAD_DIR = original_upload_dir
+    vs._singleton = None
+
+
+def _upload(client, pdf_path, **data):
+    with open(pdf_path, "rb") as f:
+        return client.post(
+            "/api/documents/upload",
+            files={"file": ("test_standard.pdf", f, "application/pdf")},
+            data=data,
+        )
+
+
+@pytest.fixture(scope="module")
+def standard(client, pdf_path) -> dict:
+    r = _upload(
+        client,
+        pdf_path,
+        role="STANDARD",
+        title="Environmental Engineering",
+        standard_code="MIL-STD-810H",
+        standard_version="Rev H",
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+@pytest.fixture(scope="module")
+def report(client, pdf_path) -> dict:
+    r = _upload(client, pdf_path, role="REPORT", title="Titresim Test Raporu")
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# ── Temel ────────────────────────────────────────────────────────────────
+
+class TestBasics:
+
+    def test_health(self, client):
+        assert client.get("/health").json() == {"status": "healthy"}
+
+    def test_stats_literal_yol_id_ile_cakismiyor(self, client):
+        """
+        /stats, /{document_id} kalibindan ONCE tanimli olmali; aksi halde
+        FastAPI "stats"i int id sanip 422 dondurur.
+        """
+        r = client.get("/api/documents/stats")
+        assert r.status_code == 200
+        assert set(r.json()) == {"standard_count", "report_count", "indexed_chunk_count"}
+
+
+# ── Yukleme ──────────────────────────────────────────────────────────────
+
+class TestUpload:
+
+    def test_standart_indekslenir(self, standard):
+        assert standard["status"] == "COMPLETED"
+        assert standard["chunk_count"] > 0
+        assert standard["total_pages"] == len(PDF_PAGES)
+
+    def test_standart_display_name_kunyeli(self, standard):
+        assert standard["display_name"] == (
+            "MIL-STD-810H --- Environmental Engineering (Rev H)"
+        )
+
+    def test_rapor_display_name_sade(self, report):
+        assert report["display_name"] == "Titresim Test Raporu"
+        assert report["standard_code"] is None
+
+    def test_ayni_adli_ikinci_pdf_ilkini_ezmez(self, standard, report):
+        """
+        Ayni adli ikinci PDF diskte ilkinin uzerine yazmamali; ikisi de kendi
+        dosyasini gostermeli.
+        """
+        assert standard["id"] != report["id"]
+        # Gosterilen ad ayni kalir...
+        assert standard["original_filename"] == report["original_filename"]
+        # ...ama ikisi de kendi dosyasindan servis edilebilir olmali
+        # (bkz. TestFileAndDelete.test_her_dokuman_kendi_dosyasini_servis_eder)
+
+    def test_pdf_olmayan_dosya_reddedilir(self, client):
+        r = client.post(
+            "/api/documents/upload",
+            files={"file": ("notlar.txt", b"duz metin", "text/plain")},
+        )
+        assert r.status_code == 400
+
+    def test_gecersiz_rol_400(self, client, pdf_path):
+        r = _upload(client, pdf_path, role="SACMA")
+        assert r.status_code == 400
+
+
+# ── Listeleme ────────────────────────────────────────────────────────────
+
+class TestListing:
+
+    def test_rol_filtresi(self, client, standard, report):
+        standards = client.get("/api/documents/", params={"role": "STANDARD"}).json()
+        reports = client.get("/api/documents/", params={"role": "REPORT"}).json()
+
+        assert all(d["role"] == "STANDARD" for d in standards)
+        assert all(d["role"] == "REPORT" for d in reports)
+        assert standard["id"] in [d["id"] for d in standards]
+        assert report["id"] in [d["id"] for d in reports]
+
+    def test_rol_verilmezse_hepsi(self, client, standard, report):
+        ids = [d["id"] for d in client.get("/api/documents/").json()]
+        assert standard["id"] in ids and report["id"] in ids
+
+    def test_gecersiz_rol_filtresi_400(self, client):
+        assert client.get("/api/documents/", params={"role": "SACMA"}).status_code == 400
+
+    def test_olmayan_dokuman_404(self, client):
+        assert client.get("/api/documents/999999").status_code == 404
+
+
+# ── Dokuman ici arama (anlamsal Ctrl+F) ──────────────────────────────────
+
+class TestDocumentSearch:
+
+    def test_sonuc_doner_ve_sadece_o_dokumandan(self, client, standard):
+        r = client.post(
+            f"/api/documents/{standard['id']}/search",
+            json={"query": "vibration testing", "top_k": 3},
+        )
+        assert r.status_code == 200
+        hits = r.json()
+        assert len(hits) > 0
+        assert all(h["document_id"] == standard["id"] for h in hits)
+
+    def test_sonuc_dokuman_basligi_ve_sayfa_tasiyor(self, client, standard):
+        hits = client.post(
+            f"/api/documents/{standard['id']}/search",
+            json={"query": "vibration testing", "top_k": 3},
+        ).json()
+        assert hits[0]["document_title"] == standard["display_name"]
+        assert 1 <= hits[0]["page"] <= len(PDF_PAGES)
+
+    def test_dogru_sayfayi_bulur(self, client, standard):
+        """Titresim 3. sayfada; goruntuleyici o sayfaya atlayacagi icin onemli."""
+        hits = client.post(
+            f"/api/documents/{standard['id']}/search",
+            json={"query": "vibration levels turbine assembly", "top_k": 1},
+        ).json()
+        assert hits[0]["page"] == 3
+
+    def test_capraz_dil_turkce_sorgu_ingilizce_metin(self, client, standard):
+        """
+        Belge Ingilizce, sorgu Turkce: cok dilli embedding modeli sayesinde
+        dogru sayfa bulunur.
+        """
+        hits = client.post(
+            f"/api/documents/{standard['id']}/search",
+            json={"query": "titresim testi nasil yapilir", "top_k": 1},
+        ).json()
+        assert hits[0]["page"] == 3
+
+    def test_bos_sorgu_400(self, client, standard):
+        r = client.post(
+            f"/api/documents/{standard['id']}/search", json={"query": "   "}
+        )
+        assert r.status_code == 400
+
+    def test_olmayan_dokumanda_arama_400(self, client):
+        r = client.post("/api/documents/999999/search", json={"query": "test"})
+        assert r.status_code == 400
+
+
+# ── Tum belgelerde / tek roldeki belgelerde arama ──────────────────────
+
+class TestCorpusSearch:
+
+    def test_sadece_standart_korpusu(self, client, standard, report):
+        hits = client.post(
+            "/api/documents/search",
+            json={"query": "vibration testing", "role": "STANDARD", "top_k": 10},
+        ).json()
+        assert len(hits) > 0
+        assert {h["role"] for h in hits} == {"STANDARD"}
+
+    def test_sadece_raporlar(self, client, standard, report):
+        hits = client.post(
+            "/api/documents/search",
+            json={"query": "vibration testing", "role": "REPORT", "top_k": 10},
+        ).json()
+        assert len(hits) > 0
+        assert {h["role"] for h in hits} == {"REPORT"}
+
+    def test_tum_ambar_iki_rolu_de_gorur(self, client, standard, report):
+        hits = client.post(
+            "/api/documents/search", json={"query": "vibration testing", "top_k": 30}
+        ).json()
+        assert {h["role"] for h in hits} == {"STANDARD", "REPORT"}
+
+    def test_gecersiz_rol_400(self, client):
+        r = client.post("/api/documents/search", json={"query": "test", "role": "SACMA"})
+        assert r.status_code == 400
+
+    def test_bos_sorgu_400(self, client):
+        assert client.post("/api/documents/search", json={"query": ""}).status_code == 400
+
+
+# ── PDF servisi ve silme ─────────────────────────────────────────────────
+
+class TestFileAndDelete:
+
+    def test_pdf_servis_edilir(self, client, standard):
+        r = client.get(f"/api/documents/{standard['id']}/file")
+        assert r.status_code == 200
+        assert r.content[:4] == b"%PDF"
+
+    def test_her_dokuman_kendi_dosyasini_servis_eder(self, client, standard, report):
+        a = client.get(f"/api/documents/{standard['id']}/file")
+        b = client.get(f"/api/documents/{report['id']}/file")
+        assert a.status_code == b.status_code == 200
+        assert a.content[:4] == b.content[:4] == b"%PDF"
+
+    def test_olmayan_dokumanin_dosyasi_404(self, client):
+        assert client.get("/api/documents/999999/file").status_code == 404
+
+    def test_silme_vektorleri_de_siler(self, client, pdf_path):
+        """Silinen dokumanin chunklari aramada hala cikiyorsa silme eksik."""
+        created = _upload(
+            client, pdf_path, role="REPORT", title="Silinecek Rapor"
+        ).json()
+
+        hits = client.post(
+            "/api/documents/search", json={"query": "vibration testing", "top_k": 30}
+        ).json()
+        assert created["id"] in {h["document_id"] for h in hits}
+
+        assert client.delete(f"/api/documents/{created['id']}").status_code == 204
+
+        hits_after = client.post(
+            "/api/documents/search", json={"query": "vibration testing", "top_k": 30}
+        ).json()
+        assert created["id"] not in {h["document_id"] for h in hits_after}
+        assert client.get(f"/api/documents/{created['id']}").status_code == 404
+
+    def test_olmayan_dokumani_silmek_404(self, client):
+        assert client.delete("/api/documents/999999").status_code == 404
+
+
+# ── Arayuz-API sozlesmesi ────────────────────────────────────────────────
+
+# Asagidaki alan kumeleri ui.html'den cikarildi (doc.*/d.role, r.*/result.*,
+# s.* erisimleri). Arayuz bu adlara dogrudan bagli; API'de biri yeniden
+# adlandirilirsa arayuz sessizce bozulur -- hata vermez, sadece "undefined"
+# gosterir ya da sayfaya atlamaz. Bu testler o sessiz kirilmayi yakalar.
+# ui.html'de yeni bir alan okunmaya baslanirsa buraya da eklenmeli.
+UI_DOC_FIELDS = {"id", "display_name", "status", "total_pages", "file_size_kb", "role"}
+UI_RESULT_FIELDS = {"document_id", "document_title", "page", "role", "similarity", "text", "highlight"}
+UI_STATS_FIELDS = {"standard_count", "report_count", "indexed_chunk_count"}
+
+
+class TestUiContract:
+
+    def test_sayfa_servis_edilir(self, client):
+        r = client.get("/")
+        assert r.status_code == 200
+        assert "<!doctype html>" in r.text.lower()
+        assert "pdf.min.js" in r.text  # goruntuleyici olmadan arayuz ise yaramaz
+
+    def test_dokuman_nesnesi_arayuzun_okudugu_alanlari_tasir(self, client, standard):
+        for obj in (standard, client.get("/api/documents/").json()[0]):
+            assert UI_DOC_FIELDS <= set(obj), UI_DOC_FIELDS - set(obj)
+
+    def test_stats_arayuzun_okudugu_alanlari_tasir(self, client):
+        assert UI_STATS_FIELDS <= set(client.get("/api/documents/stats").json())
+
+    def test_arama_sonucu_arayuzun_okudugu_alanlari_tasir(self, client, standard):
+        for path, payload in (
+            (f"/api/documents/{standard['id']}/search", {"query": "vibration"}),
+            ("/api/documents/search", {"query": "vibration"}),
+        ):
+            hits = client.post(path, json=payload).json()
+            assert hits, path
+            assert UI_RESULT_FIELDS <= set(hits[0]), UI_RESULT_FIELDS - set(hits[0])
+
+    def test_similarity_yuzdeye_cevrilebilir(self, client, standard):
+        """Arayuz `Math.round(r.similarity * 100)` yaziyor; deger 0..1 olmali."""
+        hits = client.post(
+            f"/api/documents/{standard['id']}/search", json={"query": "vibration"}
+        ).json()
+        assert all(0.0 <= h["similarity"] <= 1.0 for h in hits)
+
+    def test_sayfa_numarasi_goruntuleyici_araliginda(self, client, standard):
+        """Arayuz bu sayfaya atliyor; 1..total_pages disina cikarsa atlama kirilir."""
+        hits = client.post(
+            f"/api/documents/{standard['id']}/search", json={"query": "vibration"}
+        ).json()
+        assert all(1 <= h["page"] <= standard["total_pages"] for h in hits)
+
+    def test_korpus_sonucu_birden_fazla_dokumandan_gelebilir(
+        self, client, standard, report
+    ):
+        """
+        goToResult, sonucun document_id'si acik dokumandan farkliysa once o
+        dokumani aciyor. Bu yolun tetiklenebilmesi icin tum belgelerde
+        aramanin birden fazla dokumandan sonuc dondurmesi sart.
+        """
+        hits = client.post(
+            "/api/documents/search", json={"query": "vibration", "top_k": 30}
+        ).json()
+        assert len({h["document_id"] for h in hits}) >= 2
+
+    def test_pdf_content_type_pdfjs_icin_dogru(self, client, standard):
+        r = client.get(f"/api/documents/{standard['id']}/file")
+        assert "pdf" in r.headers.get("content-type", "")
+
+
+# ── Rol bilgisinden once indekslenmis parcalar ──────────────────────────
+
+class TestEskiParcalar:
+
+    def test_rol_metadatasi_olmayan_parca_rapor_aramasinda_bulunur(self, client, report):
+        """Rol ozelliginden once indekslenen parcalarin metadata'sinda role yok."""
+        from src.rag import vector_store as vs
+
+        store = vs._singleton
+        store._collection.add(
+            ids=["eski_parca_0"],
+            documents=["Hydraulic pump pressure must be checked before every flight."],
+            metadatas=[{"document_id": report["id"], "page_number": 1, "chunk_index": 999}],
+        )
+        store._lexical.clear()
+        store._roles_backfilled = False
+
+        hits = client.post(
+            "/api/documents/search",
+            json={"query": "hydraulic pump pressure", "role": "REPORT", "top_k": 5},
+        ).json()
+        assert "eski_parca_0" in {h["chunk_id"] for h in hits}
+        assert store._collection.get(ids=["eski_parca_0"])["metadatas"][0]["role"] == "REPORT"
+
+        store._collection.delete(ids=["eski_parca_0"])
+        store._lexical.clear()

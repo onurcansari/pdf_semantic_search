@@ -14,6 +14,8 @@
     --text-dim: #6b7280;
     --accent: #2563eb;
     --accent-dim: #dbeafe;
+    --standard: #7c3aed;
+    --standard-dim: #ede9fe;
     --danger: #dc2626;
     --highlight: rgba(250, 204, 21, 0.55);
     --radius: 10px;
@@ -27,6 +29,8 @@
       --text-dim: #9aa1ab;
       --accent: #5b9bff;
       --accent-dim: #1e3a63;
+      --standard: #a78bfa;
+      --standard-dim: #2e2459;
       --danger: #f87171;
       --highlight: rgba(250, 204, 21, 0.45);
     }
@@ -53,6 +57,7 @@
     font-size: 11px; color: var(--text-dim); border: 1px solid var(--border);
     border-radius: 999px; padding: 2px 8px;
   }
+  header #stats { margin-left: auto; font-size: 11.5px; color: var(--text-dim); }
   .layout {
     flex: 1;
     display: flex;
@@ -85,6 +90,11 @@
     flex-direction: column;
   }
   #docList { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+  .group-label {
+    font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--text-dim); margin: 8px 2px 4px; font-weight: 700;
+  }
+  #docList .group-label:first-child { margin-top: 0; }
   .doc-item {
     padding: 8px 10px;
     border-radius: 8px;
@@ -119,6 +129,12 @@
     font-size: 10px; padding: 1px 6px; border-radius: 999px; display: inline-block;
     background: var(--accent-dim); color: var(--accent); width: fit-content;
   }
+  .badge {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px; display: inline-block;
+    width: fit-content; font-weight: 600;
+  }
+  .badge.role-standard { background: var(--standard-dim); color: var(--standard); }
+  .badge.role-report { background: var(--accent-dim); color: var(--accent); }
 
   .upload-box {
     border: 1.5px dashed var(--border);
@@ -132,6 +148,17 @@
   }
   .upload-box:hover { border-color: var(--accent); background: var(--accent-dim); }
   .upload-box input { display: none; }
+
+  .field-row { display: flex; gap: 6px; margin-bottom: 8px; }
+  .field-row > * { flex: 1; min-width: 0; }
+  select, .field-row input {
+    padding: 8px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 12.5px; width: 100%;
+  }
+  select:focus, .field-row input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  label.inline-label {
+    font-size: 11px; color: var(--text-dim); display: block; margin-bottom: 4px;
+  }
 
   .search-section { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; }
   .search-row { display: flex; gap: 6px; margin-bottom: 10px; }
@@ -162,6 +189,10 @@
     display: flex; justify-content: space-between; margin-bottom: 4px;
     font-size: 11px; color: var(--text-dim);
   }
+  .result-item .source {
+    font-size: 11px; color: var(--text-dim); margin-bottom: 4px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .result-item .sim { color: var(--accent); font-weight: 700; }
   .result-item .snippet { color: var(--text); }
 
@@ -187,6 +218,10 @@
     border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 13px;
   }
   .viewer-toolbar button:hover { border-color: var(--accent); color: var(--accent); }
+  #openDocTitle {
+    font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 40%;
+  }
   .viewer-stage {
     flex: 1;
     overflow: auto;
@@ -250,8 +285,10 @@
     .doc-list-section { max-height: 120px; }
     .viewer { min-height: 0; }
     .viewer-stage { padding: 10px; }
-    header { padding: 10px 14px; }
+    header { padding: 10px 14px; flex-wrap: wrap; }
     header h1 { font-size: 14px; }
+    header #stats { margin-left: 0; flex-basis: 100%; }
+    #openDocTitle { max-width: 100%; }
   }
 </style>
 </head>
@@ -260,12 +297,26 @@
 <header>
   <h1>PDF Semantic Search</h1>
   <span class="tag">anlamsal Ctrl+F</span>
+  <span id="stats"></span>
 </header>
 
 <div class="layout">
   <aside class="sidebar">
     <div class="sidebar-section">
       <h2>PDF Yükle</h2>
+      <label class="inline-label" for="roleSelect">Belge rolü</label>
+      <div class="field-row">
+        <select id="roleSelect">
+          <option value="REPORT">Rapor — incelenecek belge</option>
+          <option value="STANDARD">Standart — referans belge</option>
+        </select>
+      </div>
+      <div id="standardFields" hidden>
+        <div class="field-row">
+          <input id="stdCode" type="text" placeholder="Kod (örn. ISO 9001)" />
+          <input id="stdVersion" type="text" placeholder="Sürüm (örn. 2015)" />
+        </div>
+      </div>
       <label class="upload-box" id="uploadBox">
         <span id="uploadLabel">Tıkla veya sürükle bırak (.pdf)</span>
         <input type="file" id="fileInput" accept="application/pdf" />
@@ -277,9 +328,17 @@
     </div>
     <div class="search-section">
       <h2>Ara</h2>
+      <label class="inline-label" for="scopeSelect">Arama kapsamı</label>
+      <div class="field-row">
+        <select id="scopeSelect">
+          <option value="document">Açık doküman içinde</option>
+          <option value="standards">Tüm standartlarda</option>
+          <option value="all">Tüm dokümanlarda</option>
+        </select>
+      </div>
       <div class="search-row">
-        <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" disabled />
-        <button id="searchBtn" disabled>Ara</button>
+        <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" />
+        <button id="searchBtn">Ara</button>
       </div>
       <ul id="resultList"></ul>
     </div>
@@ -290,6 +349,7 @@
       <button id="prevPage">&larr;</button>
       <span id="pageIndicator">-</span>
       <button id="nextPage">&rarr;</button>
+      <span id="openDocTitle"></span>
       <span style="flex:1"></span>
       <span id="statusText" style="color:var(--text-dim)"></span>
     </div>
@@ -315,22 +375,30 @@ const state = {
   results: [],
   activeResultIndex: -1,
   pendingHighlightText: null,
+  scope: "document",  // document | standards | all
 };
 
 const el = {
   fileInput: document.getElementById("fileInput"),
   uploadBox: document.getElementById("uploadBox"),
   uploadLabel: document.getElementById("uploadLabel"),
+  roleSelect: document.getElementById("roleSelect"),
+  standardFields: document.getElementById("standardFields"),
+  stdCode: document.getElementById("stdCode"),
+  stdVersion: document.getElementById("stdVersion"),
   docList: document.getElementById("docList"),
+  scopeSelect: document.getElementById("scopeSelect"),
   queryInput: document.getElementById("queryInput"),
   searchBtn: document.getElementById("searchBtn"),
   resultList: document.getElementById("resultList"),
   prevPage: document.getElementById("prevPage"),
   nextPage: document.getElementById("nextPage"),
   pageIndicator: document.getElementById("pageIndicator"),
+  openDocTitle: document.getElementById("openDocTitle"),
   statusText: document.getElementById("statusText"),
   viewerStage: document.getElementById("viewerStage"),
   placeholder: document.getElementById("placeholder"),
+  stats: document.getElementById("stats"),
 };
 
 // ── Yardımcılar ──────────────────────────────────────────────────────────
@@ -355,6 +423,13 @@ async function api(path, options) {
 async function loadDocuments() {
   state.documents = await api("/api/documents/");
   renderDocList();
+  loadStats().catch(() => {});
+}
+
+async function loadStats() {
+  const s = await api("/api/documents/stats");
+  el.stats.textContent =
+    `${s.standard_count} standart · ${s.report_count} rapor · ${s.indexed_chunk_count} indeksli parça`;
 }
 
 function renderDocList() {
@@ -366,27 +441,43 @@ function renderDocList() {
     el.docList.appendChild(li);
     return;
   }
-  for (const doc of state.documents) {
-    const li = document.createElement("li");
-    li.className = "doc-item" + (doc.id === state.currentDocId ? " active" : "");
-    li.innerHTML = `
-      <span>${escapeHtml(doc.title)}</span>
-      <span class="meta">${doc.total_pages || "?"} sayfa · ${doc.file_size_kb} KB</span>
-      <span class="status-badge">${doc.status}</span>
-      <button class="doc-delete" type="button" title="Belgeyi sil" aria-label="${escapeHtml(doc.title)} belgesini sil">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
-        </svg>
-      </button>
-    `;
-    li.addEventListener("click", () => selectDocument(doc.id));
-    li.querySelector(".doc-delete").addEventListener("click", (e) => {
-      e.stopPropagation();  // belgeyi secmesin
-      deleteDocument(doc);
-    });
-    el.docList.appendChild(li);
+  // Rol bazli gruplama: referans belgeler (standartlar) ustte.
+  const groups = [
+    ["STANDARD", "Standartlar"],
+    ["REPORT", "Raporlar"],
+  ];
+  for (const [role, label] of groups) {
+    const docs = state.documents.filter((d) => (d.role || "REPORT") === role);
+    if (docs.length === 0) continue;
+    const head = document.createElement("li");
+    head.className = "group-label";
+    head.textContent = `${label} (${docs.length})`;
+    el.docList.appendChild(head);
+    for (const doc of docs) el.docList.appendChild(buildDocItem(doc));
   }
+}
+
+function buildDocItem(doc) {
+  const name = doc.display_name || doc.title;
+  const li = document.createElement("li");
+  li.className = "doc-item" + (doc.id === state.currentDocId ? " active" : "");
+  li.innerHTML = `
+    <span>${escapeHtml(name)}</span>
+    <span class="meta">${doc.total_pages || "?"} sayfa · ${doc.file_size_kb} KB</span>
+    <span class="status-badge">${doc.status}</span>
+    <button class="doc-delete" type="button" title="Belgeyi sil" aria-label="${escapeHtml(name)} belgesini sil">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
+      </svg>
+    </button>
+  `;
+  li.addEventListener("click", () => selectDocument(doc.id));
+  li.querySelector(".doc-delete").addEventListener("click", (e) => {
+    e.stopPropagation();  // belgeyi secmesin
+    deleteDocument(doc);
+  });
+  return li;
 }
 
 function escapeHtml(s) {
@@ -396,7 +487,7 @@ function escapeHtml(s) {
 }
 
 async function deleteDocument(doc) {
-  if (!confirm(`"${doc.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
+  if (!confirm(`"${doc.display_name || doc.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
   if (doc.id === state.currentDocId) resetViewer();
   try {
     await api(`/api/documents/${doc.id}`, { method: "DELETE" });
@@ -419,12 +510,15 @@ function resetViewer() {
   el.viewerStage.appendChild(el.placeholder);
   el.placeholder.style.display = "";
   el.pageIndicator.textContent = "-";
-  el.queryInput.disabled = true;
-  el.searchBtn.disabled = true;
+  el.openDocTitle.textContent = "";
   setStatus("");
 }
 
 // ── Yükleme ──────────────────────────────────────────────────────────────
+
+el.roleSelect.addEventListener("change", () => {
+  el.standardFields.hidden = el.roleSelect.value !== "STANDARD";
+});
 
 el.uploadBox.addEventListener("dragover", (e) => { e.preventDefault(); el.uploadBox.style.borderColor = "var(--accent)"; });
 el.uploadBox.addEventListener("dragleave", () => { el.uploadBox.style.borderColor = ""; });
@@ -442,13 +536,21 @@ async function uploadFile(file) {
     alert("Sadece PDF dosyası yüklenebilir.");
     return;
   }
+  const role = el.roleSelect.value;
   el.uploadLabel.textContent = "Yükleniyor ve indeksleniyor...";
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("role", role);
+  if (role === "STANDARD") {
+    if (el.stdCode.value.trim()) formData.append("standard_code", el.stdCode.value.trim());
+    if (el.stdVersion.value.trim()) formData.append("standard_version", el.stdVersion.value.trim());
+  }
   try {
     const doc = await api("/api/documents/upload", { method: "POST", body: formData });
     el.uploadLabel.textContent = "Tıkla veya sürükle bırak (.pdf)";
     el.fileInput.value = "";
+    el.stdCode.value = "";
+    el.stdVersion.value = "";
     await loadDocuments();
     await selectDocument(doc.id);
   } catch (err) {
@@ -459,24 +561,39 @@ async function uploadFile(file) {
 
 // ── Doküman seçme & PDF render ───────────────────────────────────────────
 
-async function selectDocument(id) {
+// PDF'i goruntuleyiciye yukler, arama sonuclarina dokunmaz: tum belgelerde
+// aramada bir sonuca tiklaninca baska belgeye gecilir ama liste ekranda kalir.
+async function openPdf(id) {
+  if (state.currentDocId === id && state.pdfDoc) return;
+
   state.currentDocId = id;
-  state.results = [];
-  state.activeResultIndex = -1;
-  renderResultList();
   renderDocList();
   el.placeholder.style.display = "none";
 
+  const doc = state.documents.find((d) => d.id === id);
+  el.openDocTitle.textContent = doc ? (doc.display_name || doc.title) : "";
+
   setStatus("PDF yükleniyor...");
+  if (state.pdfDoc) state.pdfDoc.destroy();
+  state.pdfDoc = null;
   const loadingTask = pdfjsLib.getDocument(`/api/documents/${id}/file`);
   state.pdfDoc = await loadingTask.promise;
   state.totalPages = state.pdfDoc.numPages;
   state.currentPage = 1;
-  await renderPage(1);
-
-  el.queryInput.disabled = false;
-  el.searchBtn.disabled = false;
   setStatus("");
+}
+
+// Listeden belge secme: PDF'i acar ve onceki arama sonuclarini temizler.
+async function selectDocument(id) {
+  state.results = [];
+  state.activeResultIndex = -1;
+  renderResultList();
+  try {
+    await openPdf(id);
+    await renderPage(1);
+  } catch (err) {
+    setStatus("PDF açılamadı: " + err.message);
+  }
 }
 
 async function renderPage(pageNum) {
@@ -611,21 +728,41 @@ function markRange(span, from, to) {
 
 // ── Arama ────────────────────────────────────────────────────────────────
 
+el.scopeSelect.addEventListener("change", () => {
+  state.scope = el.scopeSelect.value;
+});
+
 el.searchBtn.addEventListener("click", runSearch);
 el.queryInput.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
 
 async function runSearch() {
   const query = el.queryInput.value.trim();
-  if (!query || !state.currentDocId) return;
+  if (!query) return;
+  if (state.scope === "document" && !state.currentDocId) {
+    alert("Bu kapsam için önce bir doküman seç ya da kapsamı 'Tüm dokümanlarda' yap.");
+    return;
+  }
 
   el.searchBtn.disabled = true;
   setStatus("Aranıyor...");
   try {
-    state.results = await api(`/api/documents/${state.currentDocId}/search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, top_k: 8 }),
-    });
+    if (state.scope === "document") {
+      state.results = await api(`/api/documents/${state.currentDocId}/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, top_k: 8 }),
+      });
+    } else {
+      state.results = await api("/api/documents/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query,
+          role: state.scope === "standards" ? "STANDARD" : null,
+          top_k: 8,
+        }),
+      });
+    }
     state.activeResultIndex = -1;
     renderResultList();
     if (state.results.length > 0) {
@@ -650,9 +787,18 @@ function renderResultList() {
     el.resultList.appendChild(li);
     return;
   }
+  // Tum belgelerde aramada sonuclar farkli belgelerden gelir, kaynak gosterilir.
+  // Tek belge kapsaminda bu satir gurultu olurdu.
+  const showSource = state.scope !== "document";
+
   state.results.forEach((r, i) => {
     const li = document.createElement("li");
     li.className = "result-item" + (i === state.activeResultIndex ? " active" : "");
+    const roleClass = r.role === "STANDARD" ? "role-standard" : "role-report";
+    const roleLabel = r.role === "STANDARD" ? "standart" : "rapor";
+    const sourceLine = showSource
+      ? `<div class="source"><span class="badge ${roleClass}">${roleLabel}</span> ${escapeHtml(r.document_title || "")}</div>`
+      : "";
     // Kartta sayfada vurgulanacak cumle gosterilir ki ikisi ayni olsun.
     // Cumle secilemediyse (eski sunucu, bolunemeyen parca) parcanin basi gosterilir.
     const snippet = r.highlight || r.text;
@@ -661,6 +807,7 @@ function renderResultList() {
         <span>Sayfa ${r.page}</span>
         <span class="sim">%${Math.round(r.similarity * 100)}</span>
       </div>
+      ${sourceLine}
       <div class="snippet">${escapeHtml(snippet.slice(0, 220))}${snippet.length > 220 ? "…" : ""}</div>
     `;
     li.addEventListener("click", () => goToResult(i));
@@ -672,10 +819,18 @@ async function goToResult(index) {
   state.activeResultIndex = index;
   renderResultList();
   const result = state.results[index];
-  // Sunucu parcanin icinde sorguya en yakin cumleyi seciyor, o vurgulanir.
-  // Cumle gelmezse eskisi gibi parcanin basi vurgulanir.
-  state.pendingHighlightText = result.highlight || result.text;
-  await renderPage(result.page);
+  try {
+    // Sonuc baska bir belgedense once o belge acilir.
+    if (result.document_id != null && result.document_id !== state.currentDocId) {
+      await openPdf(result.document_id);
+    }
+    // Sunucu parcanin icinde sorguya en yakin cumleyi seciyor, o vurgulanir.
+    // Cumle gelmezse eskisi gibi parcanin basi vurgulanir.
+    state.pendingHighlightText = result.highlight || result.text;
+    await renderPage(result.page);
+  } catch (err) {
+    setStatus("Doküman açılamadı: " + err.message);
+  }
 }
 
 // ── Başlangıç ────────────────────────────────────────────────────────────
