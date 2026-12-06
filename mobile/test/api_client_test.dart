@@ -238,4 +238,48 @@ void main() {
       );
     });
   });
+
+  group('uploadFromUrl', () {
+    test('adres ve etiketler govdede gider', () async {
+      final api = clientWith((_) async => json({
+            'id': 7,
+            'title': 'Saha kaydi',
+            'media_type': 'VIDEO',
+            'source_url': 'https://youtu.be/abc123',
+            'embed_url': 'https://www.youtube-nocookie.com/embed/abc123',
+          }));
+
+      final doc = await api.uploadFromUrl(
+        url: 'https://youtu.be/abc123',
+        title: 'Saha kaydi',
+        tags: 'bakim,2026',
+      );
+
+      expect(istekler.single.url.path, '/api/documents/upload-url');
+      final govde = jsonDecode(istekler.single.body) as Map<String, dynamic>;
+      expect(govde['url'], 'https://youtu.be/abc123');
+      expect(govde['tags'], 'bakim,2026');
+      expect(doc.isEmbedded, isTrue);
+    });
+
+    test('bos baslik gonderilmez', () async {
+      // Sunucu baslik gelmezse kendisi uretiyor; bos dize onu bozardi.
+      final api = clientWith((_) async => json({'id': 1, 'title': 'x'}));
+      await api.uploadFromUrl(url: 'https://youtu.be/abc');
+      final govde = jsonDecode(istekler.single.body) as Map<String, dynamic>;
+      expect(govde.containsKey('title'), isFalse);
+    });
+
+    test('sunucu hatasi mesaja cevrilir', () async {
+      final api = clientWith(
+        (_) async =>
+            json({'detail': 'Bu bağlantı desteklenmiyor.'}, status: 400),
+      );
+      expect(
+        () => api.uploadFromUrl(url: 'https://ornek.com/a.html'),
+        throwsA(isA<ApiException>()
+            .having((e) => e.message, 'message', contains('desteklenmiyor'))),
+      );
+    });
+  });
 }

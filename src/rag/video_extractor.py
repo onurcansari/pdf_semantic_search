@@ -86,6 +86,28 @@ class VideoExtractor:
             )
 
         metin = self._cozumle(file_path)
+        return self._belgeye_cevir(
+            metin, kaynak=file_path, ad=os.path.basename(file_path)
+        )
+
+    def extract_url(self, url: str) -> ExtractedDocument:
+        """
+        Diske inmeden, baglantidaki videoyu cozumler.
+
+        Gemini bir YouTube adresini kendisi okuyabildigi icin video
+        indirilmiyor. Ayristirma ve birim uretimi dosyadan okunan videoyla
+        birebir ayni: tek fark, modele neyin verildigi.
+        """
+        if self._gemini is None and not gemini_client.is_enabled():
+            raise ValueError(
+                "Video indekslemek icin yapay zeka gerekli, GEMINI_API_KEY tanimli degil."
+            )
+
+        metin = self._cozumle_url(url)
+        return self._belgeye_cevir(metin, kaynak=url, ad=url)
+
+    def _belgeye_cevir(self, metin: str, kaynak: str, ad: str) -> ExtractedDocument:
+        """Model ciktisini arama birimlerine cevirir; iki kaynak da buradan gecer."""
         bolumler = self._bolumlere_ayir(metin)
 
         pages = [
@@ -94,11 +116,9 @@ class VideoExtractor:
         ]
         full_text = "\n".join(f"{self._damga(s)} {g}" for s, g in bolumler)
 
-        logger.info(
-            f"Video okundu: {os.path.basename(file_path)} -> {len(pages)} bolum."
-        )
+        logger.info(f"Video okundu: {ad} -> {len(pages)} bolum.")
         return ExtractedDocument(
-            file_path=file_path,
+            file_path=kaynak,
             total_pages=len(pages),
             pages=pages,
             full_text=full_text,
@@ -116,6 +136,14 @@ class VideoExtractor:
         finally:
             # Kaynagi birakmak icin: Google birkac gun sonra kendisi de siler.
             istemci.delete_file(dosya)
+
+    def _cozumle_url(self, url: str) -> str:
+        """Baglantiyi modele verir; dosya yuklenmedigi icin silinecek de bir sey yok."""
+        from google.genai import types
+
+        istemci = self._gemini or gemini_client.GeminiClient()
+        parca = types.Part(file_data=types.FileData(file_uri=url, mime_type="video/*"))
+        return istemci.generate([parca, "Bu videoyu bolumlere ayirip anlat."], TALIMAT)
 
     # ── Ayristirma ───────────────────────────────────────────────────────
 

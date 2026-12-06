@@ -355,6 +355,8 @@ UI_DOC_FIELDS = {
     "id", "display_name", "status", "total_pages", "file_size_kb", "role", "tags",
     # Arayuz hangi goruntuleyiciyi acacagina buna bakarak karar veriyor.
     "media_type",
+    # Baglantiyla eklenen videolarda gomulu oynatici bunlardan kuruluyor.
+    "source_url", "embed_url",
 }
 UI_RESULT_FIELDS = {
     "document_id", "document_title", "page", "role", "similarity", "text", "highlight",
@@ -462,6 +464,8 @@ class TestUiContract:
         """
         sayfa = client.get("/").text
         for parca in (
+            "embed_url",           # gomulu YouTube oynaticisi
+            "upload-url",          # baglantiyla video ekleme
             "media_type",          # goruntuleyici dallanmasi
             "locator",             # birim etiketi
             "/units",              # metin birimleri ucu
@@ -775,3 +779,100 @@ class TestCokluBicim:
         assert r.status_code == 200
         assert r.json()["status"] == "COMPLETED"
         assert r.json()["media_type"] == "DOCX"
+
+
+# ── Baglantiyla video ekleme ────────────────────────────────────────────
+
+class TestBaglantiyla:
+    """
+    /upload-url ucu. Gercek bir indirme ya da model cagrisi yapilmaz;
+    dogrulanan sey, hatali adreslerin kullaniciya anlasilir bir 400 ile
+    donmesi ve basarili yolun belgeyi dogru alanlarla olusturmasi.
+    """
+
+    def test_desteklenmeyen_adres_400_doner(self, client):
+        cevap = client.post(
+            "/api/documents/upload-url", json={"url": "https://ornek.com/sayfa.html"}
+        )
+        assert cevap.status_code == 400
+        assert "desteklenmiyor" in cevap.json()["detail"]
+
+    def test_http_disi_sema_400_doner(self, client):
+        cevap = client.post(
+            "/api/documents/upload-url", json={"url": "file:///C:/gizli.mp4"}
+        )
+        assert cevap.status_code == 400
+
+    def test_yerel_adres_indirilmez(self, client):
+        """Sunucunun kendi agina istek attirmanin yolu olmamali."""
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={"url": "http://127.0.0.1:8000/gizli.mp4"},
+        )
+        assert cevap.status_code == 400
+        assert "yerel" in cevap.json()["detail"]
+
+    def test_youtube_adresi_anahtar_yoksa_aciklanir(self, client, monkeypatch):
+        """
+        Anahtar yokken YouTube videosu indekslenemez. Sessizce bos bir
+        belge birakmak yerine neden olmadigi soylenmeli.
+        """
+        from src.rag import gemini_client
+
+        monkeypatch.setattr(gemini_client, "is_enabled", lambda: False)
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+        )
+        assert cevap.status_code == 400
+        assert "GEMINI_API_KEY" in cevap.json()["detail"]
+
+    def test_youtube_videosu_eklenir(self, client, monkeypatch):
+        """Sahte bir cozumleyiciyle uctan uca: belge, birimler ve kaynak adres."""
+        from src.rag.video_extractor import VideoExtractor
+
+        def sahte_extract_url(self, url):
+            from src.rag.extraction import ExtractedDocument, PageContent
+
+            return ExtractedDocument(
+                file_path=url,
+                total_pages=2,
+                pages=[
+                    PageContent(0, "Teknisyen turbin kapagini sokuyor.", 5),
+                    PageContent(45, "Kanat yuzeyinde korozyon goruluyor.", 5),
+                ],
+                full_text="00:00 Teknisyen...\n00:45 Kanat...",
+            )
+
+        monkeypatch.setattr(VideoExtractor, "extract_url", sahte_extract_url)
+
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={
+                "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "title": "Turbin Bakim Kaydi",
+                "tags": "bakim,2026",
+            },
+        )
+        assert cevap.status_code == 201, cevap.text
+        veri = cevap.json()
+        assert veri["media_type"] == "VIDEO"
+        assert veri["status"] == "COMPLETED"
+        assert veri["source_url"].endswith("dQw4w9WgXcQ")
+        assert "bakim" in veri["tags"]
+
+        # Dosya diskte yok: goruntuleyici gomulu oynaticiyi acmali.
+        assert client.get(f"/api/documents/{veri['id']}/file").status_code == 404
+
+        # Dokum yine de aranabilir ve birim olarak okunabilir olmali.
+        birimler = client.get(f"/api/documents/{veri['id']}/units").json()
+        assert [b["locator"] for b in birimler] == ["00:00", "00:45"]
+
+        sonuclar = client.post(
+            f"/api/documents/{veri['id']}/search", json={"query": "korozyon"}
+        ).json()
+        assert sonuclar
+        assert sonuclar[0]["media_type"] == "VIDEO"
+        # Videoda birim numarasi saniyedir; arayuz bu degere atliyor.
+        assert sonuclar[0]["page"] == 45
+        assert sonuclar[0]["locator"] == "00:45"

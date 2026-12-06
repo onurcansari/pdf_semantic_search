@@ -23,6 +23,7 @@ from src.domain.entities.document import (
 )
 from src.infrastructure.repositories.document_repository import DocumentRepository
 from src.rag.chunker import TextChunker
+from src.rag import link_source
 from src.rag.extraction import get_extractor
 from src.rag.vector_store import SearchResult, get_vector_store
 
@@ -63,6 +64,93 @@ class SearchService:
         saved = self._repo.save(document)
 
         self._index(saved.id, file_path, role, title)
+        return self._repo.get_by_id(saved.id)
+
+    def upload_from_url(
+        self,
+        url: str,
+        title: Optional[str] = None,
+        role: DocumentRole = DocumentRole.REPORT,
+        tags: Optional[List[str]] = None,
+        upload_dir: str = "uploads",
+    ) -> Document:
+        """
+        Baglantiyla verilen bir videoyu ekler.
+
+        Iki yol var ve ayrim bilerek burada yapiliyor, asagisinda degil:
+
+        * **Dogrudan video adresi** indirilir ve o noktadan sonra karsidan
+          yuklenmis bir dosyadan hicbir farki kalmaz -- ayni `upload_document`
+          cagrilir. Boylece indirme disinda tek satir ozel kod olusmuyor.
+        * **YouTube** indirilmez; adres modele oldugu gibi verilir. Diskte
+          dosya olmadigi icin ayri bir indeksleme yolu gerekiyor.
+        """
+        kaynak = link_source.cozumle(url)
+
+        if kaynak.tur is link_source.LinkTuru.DOGRUDAN:
+            os.makedirs(upload_dir, exist_ok=True)
+            hedef = os.path.join(upload_dir, kaynak.onerilen_ad)
+            boyut = link_source.indir(kaynak, hedef)
+            belge = self.upload_document(
+                title=title or os.path.splitext(kaynak.onerilen_ad)[0],
+                file_path=hedef,
+                original_filename=kaynak.onerilen_ad,
+                file_size_bytes=boyut,
+                role=role,
+                tags=tags,
+            )
+            # Nereden geldigini kaybetmeyelim: ayni adres ikinci kez
+            # verildiginde kullanici zaten ekledigini gorebilsin.
+            return self._repo.set_source_url(belge.id, url) or belge
+
+        return self._index_url(kaynak, title=title, role=role, tags=tags)
+
+    def _index_url(
+        self,
+        kaynak: "link_source.LinkKaynagi",
+        title: Optional[str],
+        role: DocumentRole,
+        tags: Optional[List[str]],
+    ) -> Document:
+        """Diske inmeyen (YouTube) videoyu indeksler."""
+        from src.rag.video_extractor import VideoExtractor
+
+        document = Document(
+            title=title or f"YouTube videosu {kaynak.video_id}",
+            original_filename=kaynak.onerilen_ad,
+            # Dosya yok: /file ucu 404 dondurur, goruntuleyici gomulu
+            # oynaticiyi acar.
+            file_path="",
+            file_size_bytes=0,
+            role=role,
+            status=DocumentStatus.PENDING,
+            tags=tags or [],
+            media_type=MediaType.VIDEO,
+            source_url=kaynak.url,
+        )
+        saved = self._repo.save(document)
+
+        try:
+            self._repo.update_status(saved.id, DocumentStatus.PROCESSING)
+            extracted = VideoExtractor().extract_url(kaynak.url)
+            chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=saved.id)
+            self._vector_store.add_chunks(chunks, document_id=saved.id, role=role)
+
+            if self._repo.get_by_id(saved.id) is None:
+                self._vector_store.delete_by_document(saved.id)
+                raise ValueError("Belge islenirken silindi.")
+
+            self._repo.update_index_result(
+                saved.id,
+                DocumentStatus.COMPLETED,
+                total_pages=extracted.total_pages,
+                chunk_count=len(chunks),
+            )
+        except Exception as e:
+            logger.error(f"Baglantidan indeksleme basarisiz ({kaynak.url}): {e}")
+            self._repo.update_status(saved.id, DocumentStatus.FAILED)
+            raise
+
         return self._repo.get_by_id(saved.id)
 
     def reindex_document(self, document_id: int) -> Document:

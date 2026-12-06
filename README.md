@@ -56,6 +56,21 @@ flowchart LR
 | **Fotoğraf** | OCR metni + yapay zekânın yazdığı açıklama | Görselin kendisi |
 | **Video** | Gemini'nin ürettiği zaman damgalı döküm (görüntü + ses) | Saniye |
 
+Video hem dosya olarak yüklenebilir hem de **bağlantıyla** eklenebilir:
+
+| Bağlantı | Ne oluyor |
+|---|---|
+| YouTube | İndirilmez. Gemini adresi doğrudan okuyabildiği için model videoyu kendisi çeker. Dosya sunucuda olmadığından görüntüleyici gömülü oynatıcıyı açar. |
+| Doğrudan video adresi (`.../kayit.mp4`) | İndirilir; o noktadan sonra karşıdan yüklenmiş bir dosyadan hiçbir farkı kalmaz. |
+
+İndirmede birkaç kısıt var: yalnızca http/https, yerel ve iç ağ adresleri
+reddedilir (sunucunun kendi ağındaki servislere istek attırmanın yolu
+olmasın) ve boyut `Content-Length`'e güvenilmeden, indirilirken sayılır.
+
+> Gömülü oynatıcı her videoda çalışmayabilir — videonun sahibi gömmeyi
+> kapatmış olabilir. Döküm ve arama yine çalışır; arayüzde "YouTube'da aç"
+> bağlantısı bırakıldı.
+
 Hepsi **tek bir vektör uzayına** girer. Yani bir arama, PDF'ten gelen bir
 paragrafla bir videodaki anı aynı listede, aynı puanlamayla sıralayabilir.
 Ayrı bir görsel vektör uzayı (CLIP) kurulmadı: ikinci bir uzayın skorları
@@ -259,6 +274,7 @@ web arayüzündeki davranışın aynısı. Kurulum ve çalıştırma adımları 
 | GET | `/api/documents/` | Yüklenen dokümanları listele (`?role=STANDARD` / `REPORT`, `?tag=...`) |
 | GET | `/api/documents/tags` | Kullanılan etiketler, belge sayılarıyla |
 | GET | `/api/documents/supported-types` | Yüklenebilen dosya uzantıları |
+| POST | `/api/documents/upload-url` | Bağlantıyla video ekleme (YouTube ya da doğrudan video adresi) |
 | GET | `/api/documents/stats` | Standart / rapor / indeksli parça sayıları |
 | POST | `/api/documents/search` | Tüm dokümanlarda arama (`role` ile tek role daraltılır) |
 | GET | `/api/documents/{id}` | Doküman detayı |

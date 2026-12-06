@@ -136,6 +136,8 @@ class Document:
     role: DocumentRole = DocumentRole.REPORT
     status: DocumentStatus = DocumentStatus.PENDING
     media_type: MediaType = MediaType.PDF
+    # Baglantiyla eklendiyse kaynak adres; yuklenen dosyalarda None.
+    source_url: Optional[str] = None
 
     # Yalnizca STANDARD rolu icin anlamli, hepsi opsiyonel kunye alanlari.
     standard_code: Optional[str] = None      # "ISO 9001"

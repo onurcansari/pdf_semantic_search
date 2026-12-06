@@ -165,6 +165,31 @@ void mediaTypeTestleri() {
     });
   });
 
+  group('Baglantiyla eklenen video', () {
+    Document belge(Map<String, Object?> ek) => Document.fromJson({
+          'id': 1,
+          'title': 'Saha kaydi',
+          'media_type': 'VIDEO',
+          ...ek,
+        });
+
+    test('gomme adresi sunucudan okunur', () {
+      final d = belge({
+        'source_url': 'https://youtu.be/abc123',
+        'embed_url': 'https://www.youtube-nocookie.com/embed/abc123',
+      });
+      expect(d.isEmbedded, isTrue);
+      expect(d.embedUrl, contains('abc123'));
+    });
+
+    test('yuklenen videoda gomme yok, oynatici dosyayi calar', () {
+      // embed_url bos oldugunda video_player kullanilmali; aksi halde
+      // sunucudaki dosya hic oynatilmazdi.
+      expect(belge(const {}).isEmbedded, isFalse);
+      expect(belge(const {'embed_url': ''}).isEmbedded, isFalse);
+    });
+  });
+
   group('DocumentUnit', () {
     test('json okunur', () {
       final u = DocumentUnit.fromJson(

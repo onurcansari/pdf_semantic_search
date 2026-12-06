@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.api.routes.params import parse_role, parse_tags
 from src.application.services.search_service import SearchService
+from src.rag import link_source
 from src.rag.extraction import get_extractor, supported_extensions
 from src.domain.entities.document import DocumentRole, MediaType
 from src.infrastructure.database.connection import get_db
@@ -50,6 +51,19 @@ class DocumentResponse(BaseModel):
     standard_version: Optional[str] = None
     issuing_body: Optional[str] = None
     tags: list[str] = []
+    # Baglantiyla eklendiyse kaynak adres. Arayuz YouTube videolarinda
+    # gomulu oynaticiyi buradan kuruyor.
+    source_url: Optional[str] = None
+    # YouTube videolarinda gomulu oynatici adresi; sunucuda uretiliyor ki
+    # web ve mobil ayni ayristirmayi iki kez yazmasin.
+    embed_url: Optional[str] = None
+
+
+class UrlUploadRequest(BaseModel):
+    url: str
+    title: Optional[str] = None
+    role: str = DocumentRole.REPORT.value
+    tags: Optional[str] = None
 
 
 class TagsRequest(BaseModel):
@@ -123,6 +137,8 @@ def _to_response(doc) -> DocumentResponse:
         standard_code=doc.standard_code,
         standard_version=doc.standard_version,
         issuing_body=doc.issuing_body,
+        source_url=getattr(doc, "source_url", None),
+        embed_url=link_source.gomme_adresi(getattr(doc, "source_url", None)),
         tags=doc.tags,
     )
 
@@ -266,6 +282,39 @@ def upload_document(
     except Exception as e:
         logger.error(f"Yukleme hatasi: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/upload-url", status_code=201, response_model=DocumentResponse)
+def upload_document_from_url(
+    request: UrlUploadRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Baglantiyla verilen bir videoyu ekler.
+
+    YouTube adresleri indirilmez; Gemini adresi dogrudan okuyabildigi icin
+    model videoyu kendi cekiyor. Dogrudan bir video dosyasina isaret eden
+    adres (ornegin .../kayit.mp4) ise indirilir ve o noktadan sonra
+    karsidan yuklenmis bir dosyadan farki kalmaz.
+    """
+    service = SearchService(db)
+    try:
+        document = service.upload_from_url(
+            url=request.url,
+            title=request.title,
+            role=parse_role(request.role) or DocumentRole.REPORT,
+            tags=parse_tags(request.tags),
+            upload_dir=UPLOAD_DIR,
+        )
+        return _to_response(document)
+    except link_source.LinkError as e:
+        # Kullanicinin duzeltebilecegi bir sey: adres yanlis ya da desteklenmiyor.
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Baglantidan yukleme hatasi: {e}")
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)

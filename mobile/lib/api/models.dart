@@ -80,6 +80,8 @@ class Document {
   const Document({
     required this.id,
     this.mediaType = MediaType.pdf,
+    this.sourceUrl,
+    this.embedUrl,
     required this.title,
     required this.displayName,
     required this.role,
@@ -107,6 +109,16 @@ class Document {
   final String? issuingBody;
   final MediaType mediaType;
 
+  /// Baglantiyla eklendiyse kaynak adres; yuklenen dosyalarda null.
+  final String? sourceUrl;
+
+  /// YouTube videolarinda gomulu oynatici adresi. Sunucuda uretiliyor;
+  /// istemci ayristirsaydi ayni kural web ve mobilde iki kez dururdu.
+  final String? embedUrl;
+
+  /// Dosya sunucuda yok: gomulu oynatici acilmali.
+  bool get isEmbedded => (embedUrl ?? '').isNotEmpty;
+
   bool get isReady => status == 'COMPLETED';
   bool get isStandard => role == DocumentRole.standard;
 
@@ -128,6 +140,8 @@ class Document {
       standardVersion: json['standard_version'] as String?,
       issuingBody: json['issuing_body'] as String?,
       mediaType: MediaType.fromValue(json['media_type'] as String?),
+      sourceUrl: json['source_url'] as String?,
+      embedUrl: json['embed_url'] as String?,
     );
   }
 }

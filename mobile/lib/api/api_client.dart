@@ -231,6 +231,30 @@ class ApiClient {
         .toList(growable: false);
   }
 
+  /// Baglantiyla video ekler.
+  ///
+  /// YouTube adresleri indirilmez; sunucu adresi dogrudan modele verir.
+  /// Dogrudan bir video adresi ise sunucu indirir. Her iki durumda da
+  /// indeksleme bitene kadar beklenir, bu yuzden uzun zaman asimi.
+  Future<Document> uploadFromUrl({
+    required String url,
+    String? title,
+    DocumentRole role = DocumentRole.report,
+    String? tags,
+  }) async {
+    final data = await _post(
+      '/api/documents/upload-url',
+      {
+        'url': url,
+        if (title != null && title.isNotEmpty) 'title': title,
+        'role': role.value,
+        if (tags != null && tags.isNotEmpty) 'tags': tags,
+      },
+      timeout: uploadTimeout,
+    );
+    return Document.fromJson(data as Map<String, dynamic>);
+  }
+
   /// Yuklenebilen dosya uzantilari.
   ///
   /// Uygulama kendi listesini tutsaydi, sunucuya yeni bir bicim eklendiginde

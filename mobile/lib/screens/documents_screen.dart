@@ -95,6 +95,70 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     await _reload();
   }
 
+  /// Baglantiyla video ekler.
+  ///
+  /// YouTube adresleri sunucuda indirilmez; model adresi dogrudan okur.
+  /// Dogrudan bir video adresi ise sunucu indirir.
+  Future<void> _addFromUrl() async {
+    final denetleyici = TextEditingController();
+    final url = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Video bağlantısı'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: denetleyici,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                hintText: 'https://youtube.com/watch?v=...',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'YouTube adresi ya da doğrudan bir video dosyası (.mp4) '
+              'bağlantısı verebilirsin.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(denetleyici.text.trim()),
+            child: const Text('Ekle'),
+          ),
+        ],
+      ),
+    );
+    denetleyici.dispose();
+    if (url == null || url.isEmpty || !mounted) return;
+
+    setState(() => _busyMessage = 'Bağlantıdaki video işleniyor...');
+    try {
+      final doc = await _api.uploadFromUrl(url: url);
+      if (!mounted) return;
+      setState(() => _busyMessage = null);
+      await _reload();
+      if (!mounted) return;
+      await _openDocument(doc);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _busyMessage = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
   Future<void> _pickAndUpload() async {
     // Izinli uzantilar sunucudan geliyor; uygulama kendi listesini tutsaydi
     // sunucuya yeni bir bicim eklendiginde telefon guncellenene kadar o
@@ -294,10 +358,24 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
           if (_busyMessage != null) _buildBusyOverlay(),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _busyMessage == null ? _pickAndUpload : null,
-        icon: const Icon(Icons.upload_file),
-        label: const Text('Dosya yükle'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'linkEkle',
+            onPressed: _busyMessage == null ? _addFromUrl : null,
+            tooltip: 'Video bağlantısı ekle',
+            child: const Icon(Icons.link),
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.extended(
+            heroTag: 'dosyaYukle',
+            onPressed: _busyMessage == null ? _pickAndUpload : null,
+            icon: const Icon(Icons.upload_file),
+            label: const Text('Dosya yükle'),
+          ),
+        ],
       ),
     );
   }

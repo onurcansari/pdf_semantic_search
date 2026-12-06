@@ -28,8 +28,8 @@ DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 # Cevap gelmezse istek bu sureden sonra kesilir, arayuz takili kalmaz.
 REQUEST_TIMEOUT_MS = 30000
 # Bu hatalarda yedek model denenir. 400/401/403 anahtar ya da istek hatasidir,
-# yedek model de ayni cevabi verecegi icin denenmez.
-NO_FALLBACK_CODES = {400, 401, 403, 404}
+# 402 (kredi bitti) proje genelinde gecerlidir; yedek model de ayni cevabi verir.
+NO_FALLBACK_CODES = {400, 401, 402, 403, 404}
 MAX_OUTPUT_TOKENS = 4096
 
 # Yuklenen dosyanin islenmesi beklenirken iki yoklama arasinda beklenen sure
@@ -189,6 +189,14 @@ class GeminiClient:
 def user_message(error: Exception) -> str:
     """Teknik hatayi kullanicinin ne yapmasi gerektigini soyleyen cumleye cevirir."""
     code = getattr(error, "code", None)
+    if code == 402:
+        # Gercek bir anahtarla denerken ortaya cikti: kredisi bitmis bir
+        # projede istek 402 ile donuyordu ve kullaniciya "internet
+        # baglantinizi kontrol edin" yaziliyordu. Yanlis yere baktiriyor.
+        return (
+            "Gemini projesinin kredisi bitmiş. ai.studio/projects adresinden "
+            "faturalandırmayı açın; anahtar geçerli, sorun bakiyede."
+        )
     if code == 429:
         return "Ücretsiz kullanım sınırı doldu. Biraz bekleyip tekrar deneyin."
     if code in (400, 401, 403):

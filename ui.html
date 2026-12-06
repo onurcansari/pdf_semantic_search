@@ -438,6 +438,11 @@
   /* Gorsel ve video sahnesi */
   .media-view { display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 12px; }
   .media-view img, .media-view video { max-width: 100%; max-height: 72vh; border-radius: 8px; }
+  /* Gomulu YouTube oynaticisi: 16:9 oraninda, panelin genisligine uyar. */
+  .link-row { margin-top: 8px; }
+  .embed-exit { align-self: flex-end; font-size: 12px; color: var(--accent, #4a5ea8); }
+  .link-row input { flex: 1; }
+  .yt-player { width: 100%; max-width: 860px; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; }
   .media-text {
     max-width: 820px; width: 100%; background: var(--panel, #fff);
     border: 1px solid var(--border, #dfe3ea); border-radius: 8px;
@@ -499,6 +504,11 @@
         <span id="uploadLabel">Tıkla veya sürükle bırak</span>
         <input type="file" id="fileInput" />
       </label>
+      <div class="field-row link-row">
+        <input id="urlInput" type="url"
+               placeholder="veya video bağlantısı (YouTube / .mp4)" />
+        <button id="urlBtn" class="secondary">Ekle</button>
+      </div>
     </div>
     <div class="sidebar-section doc-list-section">
       <h2>Dokümanlar</h2>
@@ -636,6 +646,8 @@ const el = {
   fileInput: document.getElementById("fileInput"),
   uploadBox: document.getElementById("uploadBox"),
   uploadLabel: document.getElementById("uploadLabel"),
+  urlInput: document.getElementById("urlInput"),
+  urlBtn: document.getElementById("urlBtn"),
   roleSelect: document.getElementById("roleSelect"),
   standardFields: document.getElementById("standardFields"),
   stdCode: document.getElementById("stdCode"),
@@ -1093,6 +1105,42 @@ el.fileInput.addEventListener("change", (e) => {
   if (e.target.files.length) uploadFile(e.target.files[0]);
 });
 
+el.urlBtn.addEventListener("click", uploadUrl);
+el.urlInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); uploadUrl(); }
+});
+
+// Baglantiyla video ekleme. YouTube adresleri indirilmez; Gemini adresi
+// kendisi okur. Dogrudan bir .mp4 adresi ise sunucu indirir ve o andan
+// sonra karsidan yuklenmis bir dosyadan farki kalmaz.
+async function uploadUrl() {
+  const url = el.urlInput.value.trim();
+  if (!url) return;
+
+  const role = el.roleSelect.value;
+  const govde = { url, role };
+  if (el.tagsInput.value.trim()) govde.tags = el.tagsInput.value.trim();
+
+  el.urlBtn.disabled = true;
+  el.uploadLabel.textContent = "Bağlantıdaki video işleniyor...";
+  try {
+    const doc = await api("/api/documents/upload-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(govde),
+    });
+    el.urlInput.value = "";
+    el.tagsInput.value = "";
+    await loadDocuments();
+    await selectDocument(doc.id);
+  } catch (err) {
+    alert("Bağlantı eklenemedi: " + err.message);
+  } finally {
+    el.urlBtn.disabled = false;
+    el.uploadLabel.textContent = varsayilanYuklemeMetni();
+  }
+}
+
 async function uploadFile(file) {
   // Izinli uzantilar sunucudan alinir; burada ikinci bir liste tutulsaydi
   // yeni bir bicim eklendiginde guncellenmesi unutulurdu.
@@ -1246,13 +1294,40 @@ async function openVideo(id) {
   el.viewerStage.innerHTML = "";
   el.pageIndicator.textContent = "Video";
 
+  const doc = state.documents.find((d) => d.id === id);
   const sahne = document.createElement("div");
   sahne.className = "media-view";
-  const video = document.createElement("video");
-  video.id = "mediaPlayer";
-  video.controls = true;
-  video.src = `/api/documents/${id}/file`;
-  sahne.appendChild(video);
+
+  // Baglantiyla eklenen YouTube videolari sunucuda yok; gomulu oynatici
+  // acilir. Gomme adresini sunucu uretiyor (bkz. embed_url).
+  if (doc && doc.embed_url) {
+    const cerceve = document.createElement("iframe");
+    cerceve.id = "youtubePlayer";
+    cerceve.className = "yt-player";
+    cerceve.src = doc.embed_url;
+    cerceve.allow = "accelerometer; clipboard-write; encrypted-media; picture-in-picture";
+    cerceve.allowFullscreen = true;
+    cerceve.dataset.embed = doc.embed_url;
+    sahne.appendChild(cerceve);
+
+    // Gomulu oynatici her zaman calismaz: videonun sahibi gommeyi kapatmis
+    // olabilir. Dokum ve arama yine calisir; izlemek icin cikis yolu.
+    if (doc.source_url) {
+      const cikis = document.createElement("a");
+      cikis.className = "embed-exit";
+      cikis.href = doc.source_url;
+      cikis.target = "_blank";
+      cikis.rel = "noopener noreferrer";
+      cikis.textContent = "YouTube'da aç";
+      sahne.appendChild(cikis);
+    }
+  } else {
+    const video = document.createElement("video");
+    video.id = "mediaPlayer";
+    video.controls = true;
+    video.src = `/api/documents/${id}/file`;
+    sahne.appendChild(video);
+  }
   el.viewerStage.appendChild(sahne);
 
   // Dokum: her bolume tiklayinca videonun o anina atlanir.
@@ -1312,9 +1387,21 @@ function buildUnitBlock(unit, onClick) {
 }
 
 function seekVideo(seconds) {
+  const an = Math.max(0, Number(seconds) || 0);
+
+  // YouTube: cerceveyi baslangic saniyesiyle yeniden yukluyoruz. IFrame
+  // API'sini sayfaya eklemek daha yumusak olurdu ama disaridan bir betik
+  // daha yuklemek gerekirdi; tek islevi atlamak olan bir sey icin degmez.
+  const cerceve = document.getElementById("youtubePlayer");
+  if (cerceve) {
+    const temel = cerceve.dataset.embed;
+    cerceve.src = `${temel}?start=${an}&autoplay=1`;
+    return;
+  }
+
   const video = document.getElementById("mediaPlayer");
   if (!video) return;
-  video.currentTime = Math.max(0, Number(seconds) || 0);
+  video.currentTime = an;
   video.play().catch(() => {
     // Tarayici otomatik oynatmayi engelleyebilir; konum yine de ayarlandi.
   });

@@ -18,7 +18,8 @@ Goruntuleyici belgenin turune gore dallanir:
 | **PDF** | pdfrx (pdfium) | Sayfaya gider, cumleyi vurgular |
 | **Word / JSON** | Sunucudan gelen metin birimleri listesi | Ilgili blok one cikar |
 | **Fotograf** | `InteractiveViewer` (yakinlastirilabilir) + aranabilir metni | Tek birim var, gidilecek yer yok |
-| **Video** | `video_player` + zaman damgali dokum | Videonun o anina atlar |
+| **Video (yuklenen)** | `video_player` + zaman damgali dokum | Videonun o anina atlar |
+| **Video (baglanti)** | Gomulu YouTube oynaticisi (WebView) + dokum | Oynaticiyi o saniyeden baslatir |
 
 Birim etiketi ("Sayfa 4", "Blok 2", "02:15") sunucuda uretilir; uygulama
 hesaplamaz, yoksa ayni mantik web ve mobilde iki kez yazilmis olurdu. Ayni
@@ -101,7 +102,7 @@ goremez ve coker; `test/app_scope_test.dart` bu durumu test eder.
 ## Testler
 
 ```bash
-flutter test      # 44 test
+flutter test      # 55 test
 dart analyze      # uyari birikmesin diye temiz tutuluyor
 ```
 
@@ -124,3 +125,8 @@ gerek kalmaz. Ayni testler GitHub Actions'taki `mobil` isinde kosar.
   gectigini gostermek.
 - Videoda dokum bolum bolum listelenir; alt yazi olarak video uzerine
   bindirilmez.
+- Baglantiyla eklenen videolarda gomulu oynatici her zaman calismaz:
+  videonun sahibi gommeyi kapatmis olabilir, ya da cihazda YouTube'un
+  bekledigi oynatma bilesenleri bulunmayabilir (Android emulatorunde
+  boyle: "Error 152/153"). Dokum ve arama yine calisir; "YouTube'da ac"
+  dugmesi videoyu uygulamada acar. Gercek bir cihazda denenmedi.

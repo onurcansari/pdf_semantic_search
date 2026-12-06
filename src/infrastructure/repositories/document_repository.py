@@ -30,6 +30,7 @@ class DocumentRepository(IDocumentRepository):
             chunk_count=document.chunk_count,
             role=document.role.value,
             media_type=document.media_type.value,
+            source_url=document.source_url,
             status=document.status.value,
             standard_code=document.standard_code,
             standard_version=document.standard_version,
@@ -87,6 +88,16 @@ class DocumentRepository(IDocumentRepository):
         self._db.refresh(model)
         return self._to_entity(model)
 
+    def set_source_url(self, document_id: int, url: str) -> Optional[Document]:
+        """Belgenin nereden geldigini kaydeder (baglantiyla eklenenler icin)."""
+        model = self._db.query(DocumentModel).filter(DocumentModel.id == document_id).first()
+        if not model:
+            return None
+        model.source_url = url
+        self._db.commit()
+        self._db.refresh(model)
+        return self._to_entity(model)
+
     def update_index_result(
         self, document_id: int, status: DocumentStatus, total_pages: int, chunk_count: int
     ) -> None:
@@ -114,6 +125,7 @@ class DocumentRepository(IDocumentRepository):
             # Rol kolonundan once eklenmis kayitlarda deger bos olabilir: rapor sayilir.
             role=DocumentRole(model.role or DocumentRole.REPORT.value),
             media_type=_media_type(model),
+            source_url=model.source_url,
             status=DocumentStatus(model.status),
             standard_code=model.standard_code,
             standard_version=model.standard_version,

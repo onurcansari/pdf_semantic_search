@@ -19,6 +19,12 @@ dependencies:
   pdfrx: ^3.0.0
   # Video goruntuleyici icin; arama sonucuna tiklayinca o ana atlanir.
   video_player: ^2.9.2
+  # Yalnizca gomulu YouTube oynaticisi icin: baglantiyla eklenen
+  # videolarin dosyasi sunucuda yok, video_player oynatamaz.
+  webview_flutter: ^4.10.0
+  # Gomme engellendiginde (videonun sahibi kapatmis olabilir) videoyu
+  # YouTube uygulamasinda acmak icin.
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:

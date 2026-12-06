@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:video_player/video_player.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -55,7 +57,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   final ScrollController _unitScroll = ScrollController();
   final Map<int, GlobalKey> _unitKeys = {};
   VideoPlayerController? _video;
+  // Baglantiyla eklenen (YouTube) videolar icin: dosya sunucuda olmadigi
+  // icin video_player oynatamaz, gomulu oynatici gerekiyor.
+  WebViewController? _embed;
   bool _prepared = false;
+
+  bool get _isEmbedded => widget.document.isEmbedded;
 
   MediaType get _type => widget.document.mediaType;
   bool get _isPdf => _type == MediaType.pdf;
@@ -76,7 +83,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// Gorselde dosya dogrudan gosterilir ama altinda indekslenen metni de
   /// gostermek icin birimler aliniyor: kullanici neyin arandigini gormeli.
   Future<void> _prepareNonPdf() async {
-    if (_type == MediaType.video) {
+    if (_type == MediaType.video && _isEmbedded) {
+      _embed = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(Colors.black);
+      _gomuluYukle(0);
+    } else if (_type == MediaType.video) {
       final controller = VideoPlayerController.networkUrl(
         _api.documentFileUri(widget.document.id),
       );
@@ -290,8 +302,56 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  /// Videoyu YouTube uygulamasinda (ya da tarayicida) acar.
+  Future<void> _openSourceUrl() async {
+    final adres = widget.document.sourceUrl;
+    if (adres == null || adres.isEmpty) return;
+    final acildi = await launchUrl(
+      Uri.parse(adres),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!acildi && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bağlantı açılamadı.')),
+      );
+    }
+  }
+
+  /// Gomulu oynaticiyi verilen saniyeden baslatir.
+  ///
+  /// Adres dogrudan `loadRequest` ile acilsaydi WebView'in bir kaynagi
+  /// (origin) olmaz, YouTube gommeyi reddederdi ("Error 153"). Bu yuzden
+  /// iframe, `baseUrl` verilmis kucuk bir HTML sayfasinin icine konuyor:
+  /// istek artik gecerli bir kaynaktan gidiyor.
+  void _gomuluYukle(int saniye) {
+    final gomulu = _embed;
+    final adres = widget.document.embedUrl;
+    if (gomulu == null || adres == null) return;
+
+    final an = saniye < 0 ? 0 : saniye;
+    final otomatik = saniye > 0 ? 1 : 0;
+    final html = '''
+<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+iframe{border:0;width:100%;height:100%}</style></head>
+<body><iframe src="$adres?start=$an&autoplay=$otomatik&playsinline=1"
+  allow="accelerometer; encrypted-media; picture-in-picture"
+  allowfullscreen></iframe></body></html>''';
+
+    gomulu.loadHtmlString(html, baseUrl: 'https://www.youtube.com');
+  }
+
   /// Videoyu verilen saniyeye alir ve oynatir.
   void _seekVideo(int seconds) {
+    if (_embed != null) {
+      // Sayfa baslangic saniyesiyle yeniden kuruluyor. IFrame API'sini
+      // surmek icin sayfaya betik enjekte etmek gerekirdi; tek islevi
+      // atlamak olan bir sey icin degmez.
+      _gomuluYukle(seconds);
+      return;
+    }
+
     final video = _video;
     if (video == null || !video.value.isInitialized) return;
     video.seekTo(Duration(seconds: seconds < 0 ? 0 : seconds));
@@ -447,6 +507,29 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   Widget _buildVideo() {
+    final gomulu = _embed;
+    if (gomulu != null) {
+      return Column(
+        children: [
+          AspectRatio(
+              aspectRatio: 16 / 9, child: WebViewWidget(controller: gomulu)),
+          // Gomulu oynatici her zaman calismaz: videonun sahibi gommeyi
+          // kapatmis olabilir ya da cihazda YouTube'un bekledigi oynatma
+          // bilesenleri bulunmayabilir (emulatorde boyle). Dokum ve arama
+          // yine calisir; izlemek icin garantili bir cikis yolu birakiliyor.
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _openSourceUrl,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text("YouTube'da aç"),
+            ),
+          ),
+          Expanded(child: _buildUnits(onTapUnit: _seekVideo)),
+        ],
+      );
+    }
+
     final video = _video;
     return Column(
       children: [
@@ -806,8 +889,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     ),
                   // "Sayfa 2" bir Word belgesinde yanlis olurdu; etiketi
                   // sunucu belgenin turune gore uretiyor.
-                  Text(hit.locatorLabel,
-                      style: const TextStyle(fontSize: 12)),
+                  Text(hit.locatorLabel, style: const TextStyle(fontSize: 12)),
                   const Spacer(),
                   Text(
                     '%${hit.similarityPercent}',

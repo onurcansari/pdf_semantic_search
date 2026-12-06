@@ -19,6 +19,7 @@ _ADDED_DOCUMENT_COLUMNS = {
     "issuing_body": "VARCHAR",
     "tags": "VARCHAR",
     "media_type": "VARCHAR",
+    "source_url": "VARCHAR",
 }
 
 
