@@ -1,7 +1,7 @@
 # flutter create --platforms=android . bu klasorleri uretecek,
 # bunlar makineye/surume ozel oldugu icin repo'ya girmesin.
 .dart_tool/
-.flutter-plugin-dependencies
+.flutter-plugins-dependencies
 .packages
 build/
 android/.gradle/
@@ -10,3 +10,6 @@ android/local.properties
 android/**/GeneratedPluginRegistrant.java
 *.iml
 .idea/
+
+# pubspec.lock repoya GIRER: uygulama (kutuphane degil), ekibin ayni paket
+# surumleriyle derlemesi icin kilit dosyasi paylasilir.

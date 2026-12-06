@@ -1,21 +1,27 @@
 name: pdf_semantic_search_mobile
-description: PDF Semantic Search icin Android istemcisi (backend'i WebView icinde acar).
+description: PDF Semantic Search icin Android istemcisi (anlamsal arama, cevap modu, PDF goruntuleyici).
 publish_to: "none"
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.4.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
-  webview_flutter: ^4.7.0
-  shared_preferences: ^2.2.2
+  # Backend ile konusma
+  http: ^1.2.2
+  # Sunucu adresini kalici tutmak icin
+  shared_preferences: ^2.3.2
+  # PDF yuklemek icin dosya secici
+  file_picker: ^13.4.1
+  # PDF goruntuleme (pdfium tabanli, metin arama ve vurgulama destekli)
+  pdfrx: ^3.0.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^3.0.0
+  flutter_lints: ^4.0.0
 
 flutter:
   uses-material-design: true

@@ -1,184 +1,86 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:pdfrx/pdfrx.dart';
 
-import 'settings_screen.dart';
+import 'api/api_client.dart';
+import 'app_scope.dart';
+import 'screens/documents_screen.dart';
+import 'settings.dart';
 
-/// Android emulator'da 10.0.2.2, calistiran bilgisayarin localhost'una
-/// karsilik gelir. Gercek telefonda test ederken Ayarlar'dan bilgisayarin
-/// yerel ag IP adresine degistirilmeli (ikisi ayni WiFi'da olmali).
-const String kDefaultBackendUrl = 'http://10.0.2.2:8000';
-const String kPrefsKeyBackendUrl = 'backend_url';
-
-void main() {
+Future<void> main() async {
+  // pdfium'u (PDF motoru) hazirlar. Belge acilirken kendisi de cagriliyor
+  // ama burada bir kez yapmak ilk PDF'in acilisini hizlandirir.
+  await pdfrxFlutterInitialize();
   runApp(const PdfSearchApp());
 }
 
-class PdfSearchApp extends StatelessWidget {
+class PdfSearchApp extends StatefulWidget {
   const PdfSearchApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PDF Semantic Search',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF2563EB),
-      ),
-      home: const HomeScreen(),
-    );
-  }
+  State<PdfSearchApp> createState() => _PdfSearchAppState();
 }
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
-
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  late final WebViewController _controller;
-  bool _isLoading = true;
-  String? _loadError;
-  String _backendUrl = kDefaultBackendUrl;
+class _PdfSearchAppState extends State<PdfSearchApp> {
+  // Adres, istemci kurulurken sabitlenmez: Ayarlar'dan degistirildiginde
+  // istemcinin yeniden kurulmasi gerekmesin diye her istekte okunuyor.
+  String _backendUrl = Settings.defaultBackendUrl;
+  late final ApiClient _api = ApiClient(baseUrlProvider: () => _backendUrl);
+  bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFFF5F6F8))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (_) {
-            if (!mounted) return;
-            setState(() {
-              _isLoading = true;
-              _loadError = null;
-            });
-          },
-          onPageFinished: (_) {
-            if (!mounted) return;
-            setState(() => _isLoading = false);
-          },
-          onWebResourceError: (error) {
-            if (!mounted) return;
-            // Sadece ana sayfa yuklemesi basarisiz olursa hata ekranini goster;
-            // sayfa icindeki kucuk kaynak hatalarinda (orn. favicon) kullaniciyi
-            // bosuna korkutma.
-            if (error.isForMainFrame ?? true) {
-              setState(() {
-                _isLoading = false;
-                _loadError = 'Sunucuya baglanilamadi.\n${error.description}';
-              });
-            }
-          },
-        ),
-      );
-    _loadSavedUrlAndStart();
+    _loadSettings();
   }
 
-  Future<void> _loadSavedUrlAndStart() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(kPrefsKeyBackendUrl);
-    final url = (saved == null || saved.isEmpty) ? kDefaultBackendUrl : saved;
-    if (!mounted) return;
-    setState(() => _backendUrl = url);
-    _controller.loadRequest(Uri.parse(url));
-  }
-
-  Future<void> _openSettings() async {
-    final newUrl = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => SettingsScreen(currentUrl: _backendUrl),
-      ),
-    );
-    if (newUrl == null || newUrl.isEmpty || newUrl == _backendUrl) return;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(kPrefsKeyBackendUrl, newUrl);
+  Future<void> _loadSettings() async {
+    final url = await Settings.loadBackendUrl();
     if (!mounted) return;
     setState(() {
-      _backendUrl = newUrl;
-      _isLoading = true;
-      _loadError = null;
+      _backendUrl = url;
+      _loaded = true;
     });
-    _controller.loadRequest(Uri.parse(newUrl));
   }
 
-  void _retry() {
-    setState(() {
-      _loadError = null;
-      _isLoading = true;
-    });
-    _controller.loadRequest(Uri.parse(_backendUrl));
+  Future<void> _changeBackendUrl(String url) async {
+    final normalized = Settings.normalizeUrl(url);
+    await Settings.saveBackendUrl(normalized);
+    if (!mounted) return;
+    setState(() => _backendUrl = normalized);
+  }
+
+  @override
+  void dispose() {
+    _api.close();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('PDF Semantic Search'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Yenile',
-            onPressed: () => _controller.reload(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings),
-            tooltip: 'Sunucu adresi',
-            onPressed: _openSettings,
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            if (_loadError == null) WebViewWidget(controller: _controller),
-            if (_loadError != null) _buildErrorView(),
-            if (_isLoading && _loadError == null)
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: LinearProgressIndicator(minHeight: 3),
-              ),
-          ],
+    const seed = Color(0xFF2563EB);
+    // AppScope, MaterialApp'in USTUNDE olmali: Navigator.push ile acilan
+    // rotalar MaterialApp'in Navigator'i tarafindan kurulur ve agacta
+    // MaterialApp'in altindadir. AppScope yalnizca `home`u sarsaydi,
+    // acilan ekranlar (goruntuleyici, ayarlar) onu bulamaz ve
+    // "AppScope bulunamadi" hatasiyla coker.
+    return AppScope(
+      api: _api,
+      backendUrl: _backendUrl,
+      onBackendUrlChanged: _changeBackendUrl,
+      child: MaterialApp(
+        title: 'PDF Anlamsal Arama',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(useMaterial3: true, colorSchemeSeed: seed),
+        darkTheme: ThemeData(
+          useMaterial3: true,
+          colorSchemeSeed: seed,
+          brightness: Brightness.dark,
         ),
-      ),
-    );
-  }
-
-  Widget _buildErrorView() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(
-              _loadError!,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text('Adres: $_backendUrl', style: const TextStyle(color: Colors.grey)),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _retry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Tekrar dene'),
-            ),
-            TextButton(
-              onPressed: _openSettings,
-              child: const Text('Sunucu adresini degistir'),
-            ),
-          ],
-        ),
+        // Ayarlar okunmadan liste istenirse istek varsayilan adrese gider ve
+        // kullanici kendi kaydettigi sunucu yerine hata gorur.
+        home: _loaded
+            ? const DocumentsScreen()
+            : const Scaffold(body: Center(child: CircularProgressIndicator())),
       ),
     );
   }

@@ -1,102 +1,98 @@
 # PDF Semantic Search — Android (Flutter)
 
-Bu klasordeki Flutter uygulamasi, ana projenin backend'ini (`main.py`) ve
-mevcut web arayuzunu (`ui.html`) bir WebView icinde acan ince bir Android
-istemcisidir. Yani PDF yukleme, anlamsal arama, sayfaya atlama ve vurgulama
-ozellikleri telefon tarafinda da aynen calisir — ayri bir uygulama mantigi
-yazilmadi, zaten calisan web arayuzu mobilde gosteriliyor.
+Ana projenin backend'ini kullanan **native bir Flutter uygulamasi**. Web
+arayuzunun (`ui.html`) yaptigi her seyi telefonda yapar: belge listeleme ve
+etiketleme, PDF yukleme, anlamsal arama, arama sonucuna dokununca PDF'in o
+sayfasina gidip eslesen cumleyi vurgulama, cevap modu ve sayfa hakkinda
+yapay zekaya soru sorma.
 
-> Not: Bu proje yazilirken bu ortamda Flutter SDK kurulu degildi, dolayisiyla
-> asagidaki `android/` native iskeleti burada `flutter create` ile
-> **uretilmedi** — kasten. El ile yazilmis bir Gradle/Android Manifest
-> iskeleti, Flutter/Gradle surum uyumsuzluklarina karsi kirilgan olurdu. Bu
-> yuzden `lib/` ve `pubspec.yaml` hazir; `android/` klasorunu senin kuracagin
-> Flutter SDK, kendi suruculerine uygun sekilde uretecek.
+WebView degil: PDF `pdfrx` (pdfium) ile dogrudan render edilir, arayuz
+Material 3 widget'laridir. Uygulama backend ile yalnizca HTTP/JSON uzerinden
+konusur, yani sunucu tarafinda mobile ozel bir kod yoktur.
 
-## Kurulum
+## Hizli baslangic (emulator)
 
-### 1. Flutter SDK'yi kur
-https://docs.flutter.dev/get-started/install adresinden kur, ardindan:
 ```bash
-flutter doctor
-```
-Android toolchain'in (Android SDK, bir emulator veya bagli telefon) hazir
-oldugunu dogrula.
+# 1) Backend'i baslat (ana proje klasorunde, mobile/ degil)
+venv\Scripts\python.exe -m uvicorn main:app --port 8000
 
-### 2. Native Android iskeletini uret
-Bu klasorde (`mobile/`):
-```bash
-flutter create --platforms=android .
-```
-Bu komut mevcut `pubspec.yaml` ve `lib/`'e dokunmadan sadece eksik olan
-`android/` klasorunu olusturur (Flutter bilinen dosyalari `--overwrite`
-verilmedigi surece ezmez). Komut bittikten sonra `git status` ile sadece
-`android/` altinda yeni dosyalar goruyor olman gerekir — `lib/main.dart`
-degismemis olmali. Degismisse `git checkout -- lib/ pubspec.yaml` ile geri al.
-
-### 3. AndroidManifest.xml'i duzenle
-`android/app/src/main/AndroidManifest.xml` acip iki degisiklik yap:
-
-**a)** `<manifest>` etiketinin icine (uygulama disariyla (backend'le) HTTP
-uzerinden konusacagi icin internet izni gerekir):
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
-
-<queries>
-    <intent>
-        <action android:name="android.intent.action.GET_CONTENT" />
-        <data android:mimeType="*/*" />
-    </intent>
-</queries>
-```
-
-**b)** `<application ...>` etiketine `android:usesCleartextTraffic="true"`
-ekle (backend'imiz HTTPS degil, duz HTTP; Android 9+ varsayilan olarak bunu
-engeller):
-```xml
-<application
-    android:label="pdf_semantic_search_mobile"
-    android:usesCleartextTraffic="true"
-    ...>
-```
-
-Bu iki degisiklik olmadan uygulama backend'e hic baglanamaz / dosya
-yukleme dosya secici acamaz.
-
-### 4. Backend'i disaridan erisilebilir yap
-Ana proje klasorunde (`pdf-semantic-search/`, `mobile/` degil):
-```bash
-venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
-```
-`--host 0.0.0.0` sart: varsayilan `127.0.0.1` sadece bilgisayarin kendisinden
-erisime acar, emulator veya telefon bunu goremez.
-
-### 5. Bagimliliklari kur ve calistir
-```bash
-cd mobile
+# 2) Uygulamayi calistir (bu klasorde)
 flutter pub get
 flutter run
 ```
-Bir Android emulator acik olmali (Android Studio > Device Manager) veya USB
-ile bagli, "Geliştirici modu" acik bir telefon.
 
-## Backend adresi
-Varsayilan adres `http://10.0.2.2:8000` — bu, **Android emulator'un**
-kendisini calistiran bilgisayarin `localhost`'una ulasmak icin kullandigi
-ozel adrestir, gercek telefonda calismaz.
+Emulator icin backend'i `0.0.0.0`'a acmaya **gerek yok**: uygulamanin
+varsayilan adresi olan `10.0.2.2`, emulator'un kendisini calistiran
+bilgisayarin `127.0.0.1`'ine ulasmak icin kullandigi ozel adrestir.
 
-Gercek bir telefonda test ediyorsan:
-1. Bilgisayarinin yerel ag IP'sini ogren (`ipconfig` → IPv4 Address, orn.
-   `192.168.1.23`).
-2. Telefon ile bilgisayar **ayni WiFi** agında olmali.
-3. Uygulamada sag ustteki disli (ayarlar) ikonuna dokun, adresi
-   `http://192.168.1.23:8000` seklinde degistir ve kaydet.
+## Gercek telefonda
 
-## Neden WebView ve tam native arayuz degil?
-Web arayuzu (`ui.html`) zaten PDF goruntuleme (pdf.js), sayfaya atlama ve
-eslesen metni vurgulama dahil tam ozellikli ve test edilmis durumda. Bunu
-native Flutter widget'lariyla (PDF render, metin katmani vurgulama) yeniden
-yazmak hem cok daha fazla kod hem de bu ortamda derleyip test edemedigim
-icin yuksek hata riski demek. WebView sarmalayici, ayni deneyimi dusuk
-riskle ve az kodla telefona tasir. Ileride gercek native bir arayuz istenirse
-bu ayri bir is olarak ele alinabilir.
+`10.0.2.2` yalnizca emulator'de gecerlidir. Telefonda:
+
+1. Backend'i ag uzerinden erisilebilir baslat:
+   `venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000`
+   (`--host 0.0.0.0` sunucuyu yerel agindaki herkese acar; guvendigin bir
+   agda yap, is bitince kapat.)
+2. Bilgisayarinin yerel IP'sini ogren (`ipconfig` → IPv4 Address, orn.
+   `192.168.1.23`); telefon ve bilgisayar ayni WiFi'de olmali.
+3. Uygulamada sag ustteki disli ikonuna dokun, adresi
+   `http://192.168.1.23:8000` yap ve kaydet. Adres cihazda saklanir.
+
+Windows'ta ilk denemede baglanti kurulmazsa engel genellikle Windows
+Guvenlik Duvari'dir: Python'a ozel aglarda gelen baglanti izni ver.
+
+## Gereksinimler
+
+| | |
+|---|---|
+| Flutter | 3.47+ (gelistirilip test edildigi surum 3.47.9, Dart 3.13.7) |
+| Android | minSdk 21, compileSdk 36 |
+| Backend | Ayni makinede ya da ayni agda calisiyor olmali |
+
+`compileSdk = 36` `android/app/build.gradle.kts` icinde **acikca** yazilidir:
+Flutter'in varsayilani 34, ancak `flutter_plugin_android_lifecycle` en az 36
+ister ve AAR metadata kontrolu derlemeyi durdurur.
+
+## Yapi
+
+```
+lib/
+├── main.dart                     # Uygulama kokü, backend adresi durumu
+├── app_scope.dart                # ApiClient'i agacta paylasan InheritedWidget
+├── settings.dart                 # Backend adresini oku/yaz, adresi normalize et
+├── api/
+│   ├── api_client.dart           # Tum HTTP cagrilari, hata ve zaman asimi yonetimi
+│   └── models.dart               # Document, SearchHit, AnswerResult, TagSummary...
+├── screens/
+│   ├── documents_screen.dart     # Role gore grupli liste, etiket suzgeci, yukleme
+│   └── viewer_screen.dart        # PDF goruntuleyici + arama paneli
+└── widgets/
+    ├── upload_sheet.dart         # Rol, baslik, kunye ve etiket girisi
+    ├── tag_editor_dialog.dart    # Etiket duzenleme
+    ├── answer_view.dart          # Cevap metni + tiklanabilir [1] kaynak rozetleri
+    └── ask_sheet.dart            # Acik sayfa hakkinda soru sor
+```
+
+`AppScope` widget agacinda `MaterialApp`'in **ustunde** durur. Altinda
+dursaydi `Navigator.push` ile acilan ekranlar (goruntuleyici, ayarlar) onu
+goremez ve coker; `test/app_scope_test.dart` bu durumu test eder.
+
+## Testler
+
+```bash
+flutter test      # 33 test
+dart analyze      # uyari birikmesin diye temiz tutuluyor
+```
+
+Testler agi gercekten kullanmaz: `api_client_test.dart`, `package:http`'nin
+`MockClient`'i ile sahte yanitlar verir. Boylece CI'da backend calistirmaya
+gerek kalmaz. Ayni testler GitHub Actions'taki `mobil` isinde kosar.
+
+## Bilinen sinirlar
+
+- Yalnizca Android hedefi uretildi. iOS icin `flutter create --platforms=ios .`
+  yeterli olur, ancak denenmedi.
+- Backend HTTP konusur, bu yuzden manifest'te `usesCleartextTraffic="true"`
+  var. Sunucu bir gun HTTPS'e gecerse bu satir kaldirilmalidir.
+- Cevap modu ve "yapay zekaya sor" yalnizca sunucuda `GEMINI_API_KEY`
+  tanimliysa gorunur; tanimli degilse uygulama ilgili dugmeleri gizler.
