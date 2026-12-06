@@ -16,7 +16,9 @@ class IDocumentRepository(ABC):
         ...
 
     @abstractmethod
-    def get_all(self, role: Optional[DocumentRole] = None) -> List[Document]:
+    def get_all(
+        self, role: Optional[DocumentRole] = None, tag: Optional[str] = None
+    ) -> List[Document]:
         ...
 
     @abstractmethod
@@ -26,6 +28,16 @@ class IDocumentRepository(ABC):
         status: DocumentStatus,
         total_pages: Optional[int] = None,
         chunk_count: Optional[int] = None,
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def update_tags(self, document_id: int, tags: List[str]) -> Optional[Document]:
+        ...
+
+    @abstractmethod
+    def update_index_result(
+        self, document_id: int, status: DocumentStatus, total_pages: int, chunk_count: int
     ) -> None:
         ...
 

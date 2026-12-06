@@ -16,7 +16,7 @@ Bu proje, PDF belgelerinin yüklenip yönetilebildiği ve bu belgelerde **anlama
 - [x] Türkçeyi destekleyen bir embedding modeliyle anlamsal arama — ayrıca çapraz dil (cross-lingual) çalışır: doküman İngilizce, sorgu Türkçe olabilir, veya tam tersi
 - Test kümesinde doğru pasajın ilk 5 sonuç içinde yer alma oranının (Recall@5) en az %80 olması
 - İndekslenmiş yaklaşık 1000 sayfalık koleksiyonda sorgu yanıt süresinin ortalama 1 saniyenin altında olması
-- Belge listeleme, etiketleme, silme ve yeniden indeksleme
+- [x] Belge listeleme, etiketleme, silme ve yeniden indeksleme
 - [x] Sonuçların pasaj vurgulanarak gösterildiği web arayüzü
 
 ## Nasıl Çalışıyor
@@ -39,7 +39,8 @@ flowchart LR
 4. **İndeksleme:** Vektörler ChromaDB'ye kaydedilir.
 5. **Arama:** Sorgu da vektöre çevrilir ve kosinüs benzerliğiyle en yakın parçalar bulunur. Aynı sorgu kelime tabanlı BM25 aramasıyla da sıralanır ve iki sıralama Reciprocal Rank Fusion ile birleştirilir. Öne çıkan parçalar, içlerindeki sorguya en yakın cümlenin puanına göre yeniden sıralanır.
 6. **Arayüz:** En alakalı sonuca tıklandığında PDF o sayfaya gider ve eşleşen metin vurgulanır (pdf.js).
-7. **Yapay zekâya sor (isteğe bağlı):** Kullanıcı sayfada anlamadığı bir kısmı seçip ya da sayfa hakkında soru yazıp Gemini'den sade Türkçe bir açıklama alabilir. Sayfanın metni ve soru modele gönderilir. Kurulum için bkz. [5. Yapay zekâ ile soru sorma](#5-yapay-zekâ-ile-soru-sorma-isteğe-bağlı).
+7. **Cevap modu (isteğe bağlı):** Sonuç listesi yerine doğrudan cevap isteyebilirsin. Aramanın bulduğu en iyi pasajlar Gemini'ye verilir, model yalnızca o pasajlara dayanarak tek bir cevap yazar ve her bilginin kaynağını `[1]`, `[2]` diye gösterir. Numaraya tıklayınca o pasajın belgesi ve sayfası açılır. Pasaj bulunamazsa model hiç çağrılmaz: dayanak metni olmadan cevap üretmek uydurma riski taşır.
+8. **Yapay zekâya sor (isteğe bağlı):** Kullanıcı sayfada anlamadığı bir kısmı seçip ya da sayfa hakkında soru yazıp Gemini'den sade Türkçe bir açıklama alabilir. Sayfanın metni ve soru modele gönderilir. Kurulum için bkz. [5. Yapay zekâ ile soru sorma](#5-yapay-zekâ-ile-soru-sorma-isteğe-bağlı).
 
 ## Belge rolleri ve arama kapsamları
 
@@ -60,6 +61,16 @@ Sonuç başka bir belgedense, tıklandığında o belge açılır, ilgili sayfay
 
 Bu özellikten önce oluşturulmuş `pdf_search.db` dosyalarına eksik kolonlar uygulama açılışında otomatik eklenir; eski belgeler rapor sayılır. Eski parçalara rol bilgisi de ilk rol filtreli aramada eklenir, yeniden indeksleme gerekmez.
 
+### Etiketler
+
+Rol, belgenin sistemdeki işlevini söyler ve sabit bir kümeden gelir. **Etiket** ise kullanıcının kendi düzenidir: serbest metin, bir belgede birden fazla olabilir (`2026`, `tedarikçi`, `kaynak-yöntemi`). Yüklerken verilebilir, sonradan değiştirilebilir; listeleme etikete göre süzülebilir ve arayüz etiket listesini belge sayılarıyla gösterir.
+
+Etiket karşılaştırması büyük/küçük harfe ve `I` harfinin dört varyantına (`I`, `ı`, `İ`, `i`) duyarsızdır: ASCII klavyeyle yazılan `IMALAT`, `İmalat` etiketini bulur. Türkçe kurallarına harfiyen uyulsaydı bu ikisi farklı sayılır ve kullanıcı kendi etiketini bulamazdı.
+
+### Yeniden indeksleme
+
+Parçalama, OCR ya da cümle bölme kodu değiştiğinde eski belgeler eski parçalarıyla kalır. `POST /api/documents/{id}/reindex` belgeyi diskteki PDF'inden baştan okur ve parçalarını yeniden üretir; belgeyi silip tekrar yüklemeye gerek kalmaz. Rol, künye ve etiketler korunur.
+
 ## Kullanılan Teknolojiler
 
 | Katman | Teknoloji |
@@ -70,7 +81,7 @@ Bu özellikten önce oluşturulmuş `pdf_search.db` dosyalarına eksik kolonlar 
 | Vektör veritabanı | ChromaDB |
 | İlişkisel veritabanı | SQLite (doküman metadata) |
 | Ön yüz | Tek sayfalık HTML/JS + pdf.js (ilk prototip; React'e geçiş ekip kararına açık) |
-| Mobil | Flutter (WebView ile aynı arayüzü Android'de açan ince istemci) |
+| Mobil | Flutter (native Android istemcisi; PDF görüntüleme pdfrx/pdfium) |
 
 ## Ekip
 
@@ -170,28 +181,35 @@ pdf-semantic-search/
 ├── tests/               # Unit testler
 ├── uploads/             # Yuklenen PDF'ler (git'e girmez)
 ├── ui.html              # Tek sayfalik arayuz (pdf.js ile PDF goruntuleme + vurgulama)
-├── mobile/              # Android istemcisi (Flutter, ui.html'i WebView'de acar)
+├── mobile/              # Android istemcisi (Flutter, native arayuz)
 └── main.py              # Uygulama giris noktasi
 ```
 
 ## Android uygulaması
-`mobile/` klasöründe, bu aynı arayüzü bir Android WebView içinde açan küçük
-bir Flutter istemcisi var. Kurulum ve çalıştırma adımları için
+`mobile/` klasöründe, backend'in API'sini kullanan **native bir Flutter
+uygulaması** var: belge listesi, etiket süzgeci, yükleme, PDF görüntüleyici
+(pdfrx/pdfium), anlamsal arama, cevap modu ve sayfa hakkında soru sorma.
+Arama sonucuna dokunulduğunda PDF o sayfaya gidip eşleşen cümleyi vurgular —
+web arayüzündeki davranışın aynısı. Kurulum ve çalıştırma adımları için
 [mobile/README.md](mobile/README.md)'ye bak.
 
 ## API özeti
 | Method | Endpoint | Açıklama |
 |---|---|---|
-| POST | `/api/documents/upload` | PDF yükle ve indeksle (`role`, isteğe bağlı künye alanları) |
-| GET | `/api/documents/` | Yüklenen dokümanları listele (`?role=STANDARD` / `REPORT`) |
+| POST | `/api/documents/upload` | PDF yükle ve indeksle (`role`, `tags`, isteğe bağlı künye alanları) |
+| GET | `/api/documents/` | Yüklenen dokümanları listele (`?role=STANDARD` / `REPORT`, `?tag=...`) |
+| GET | `/api/documents/tags` | Kullanılan etiketler, belge sayılarıyla |
 | GET | `/api/documents/stats` | Standart / rapor / indeksli parça sayıları |
 | POST | `/api/documents/search` | Tüm dokümanlarda arama (`role` ile tek role daraltılır) |
 | GET | `/api/documents/{id}` | Doküman detayı |
 | GET | `/api/documents/{id}/file` | Ham PDF dosyası (görüntüleyici için) |
 | POST | `/api/documents/{id}/search` | Doküman içinde anlamsal arama |
+| PUT | `/api/documents/{id}/tags` | Etiketleri değiştir (verilen liste eskisinin yerine geçer) |
+| POST | `/api/documents/{id}/reindex` | Belgeyi diskteki PDF'inden baştan indeksle |
 | DELETE | `/api/documents/{id}` | Dokümanı ve vektörlerini sil |
 | GET | `/api/assistant/status` | Yapay zekâ özelliği açık mı (anahtar tanımlı mı) |
 | POST | `/api/assistant/ask` | Bir sayfa ya da seçilen kısım hakkında yapay zekâya soru sor |
+| POST | `/api/assistant/answer` | Cevap modu: aramanın bulduklarından kaynak gösteren tek cevap |
 
 ## Temel Kaynaklar
 

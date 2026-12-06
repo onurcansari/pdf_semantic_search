@@ -10,6 +10,7 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from src.api.routes.params import parse_role, parse_tags
 from src.application.services.search_service import SearchService
 from src.domain.entities.document import DocumentRole
 from src.infrastructure.database.connection import get_db
@@ -45,6 +46,16 @@ class DocumentResponse(BaseModel):
     standard_code: Optional[str] = None
     standard_version: Optional[str] = None
     issuing_body: Optional[str] = None
+    tags: list[str] = []
+
+
+class TagsRequest(BaseModel):
+    tags: list[str]
+
+
+class TagSummaryResponse(BaseModel):
+    tag: str
+    document_count: int
 
 
 class SearchRequest(BaseModel):
@@ -89,18 +100,8 @@ def _to_response(doc) -> DocumentResponse:
         standard_code=doc.standard_code,
         standard_version=doc.standard_version,
         issuing_body=doc.issuing_body,
+        tags=doc.tags,
     )
-
-
-def _parse_role(raw: Optional[str]) -> Optional[DocumentRole]:
-    """Gecersiz rol degeri 500 degil 400 dondursun."""
-    if raw is None or raw == "":
-        return None
-    try:
-        return DocumentRole(raw.upper())
-    except ValueError:
-        valid = ", ".join(r.value for r in DocumentRole)
-        raise HTTPException(status_code=400, detail=f"Gecersiz rol: '{raw}'. Gecerli degerler: {valid}")
 
 
 def _results_to_response(results, service) -> list:
@@ -135,10 +136,18 @@ def _results_to_response(results, service) -> list:
 @router.get("/", response_model=list[DocumentResponse])
 def list_documents(
     role: Optional[str] = Query(None, description="STANDARD veya REPORT"),
+    tag: Optional[str] = Query(None, description="Yalnizca bu etiketi tasiyan belgeler"),
     db: Session = Depends(get_db),
 ):
     service = SearchService(db)
-    return [_to_response(d) for d in service.list_documents(role=_parse_role(role))]
+    documents = service.list_documents(role=parse_role(role), tag=tag)
+    return [_to_response(d) for d in documents]
+
+
+@router.get("/tags", response_model=list[TagSummaryResponse])
+def list_tags(db: Session = Depends(get_db)):
+    """Kullanilan tum etiketler, belge sayisiyla ve cok kullanilan basta."""
+    return [TagSummaryResponse(**t) for t in SearchService(db).list_tags()]
 
 
 @router.get("/stats", response_model=StatsResponse)
@@ -151,7 +160,7 @@ def get_stats(db: Session = Depends(get_db)):
 def search_corpus(request: CorpusSearchRequest, db: Session = Depends(get_db)):
     """Tum belgelerde ya da role=STANDARD / REPORT ile tek roldeki belgelerde anlamsal arama."""
     # try'in disinda: asagidaki `except Exception` 400'u 500'e cevirirdi.
-    role = _parse_role(request.role)
+    role = parse_role(request.role)
     service = SearchService(db)
     try:
         results = service.search_corpus(query=request.query, role=role, top_k=request.top_k)
@@ -171,13 +180,14 @@ def upload_document(
     standard_code: Optional[str] = Form(None),
     standard_version: Optional[str] = Form(None),
     issuing_body: Optional[str] = Form(None),
+    tags: Optional[str] = Form(None, description="Virgulle ayrilmis etiketler"),
     db: Session = Depends(get_db),
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Sadece PDF dosyasi yuklenebilir.")
 
     # Dosya diske yazilmadan once: gecersiz rolde geride dosya kalmasin.
-    parsed_role = _parse_role(role) or DocumentRole.REPORT
+    parsed_role = parse_role(role) or DocumentRole.REPORT
     doc_title = title or file.filename.rsplit(".", 1)[0]
 
     file_path = _unique_upload_path(file.filename)
@@ -196,6 +206,7 @@ def upload_document(
             standard_code=standard_code,
             standard_version=standard_version,
             issuing_body=issuing_body,
+            tags=parse_tags(tags),
         )
         return _to_response(document)
     except Exception as e:
@@ -233,6 +244,39 @@ def search_document(document_id: int, request: SearchRequest, db: Session = Depe
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Arama hatasi: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/{document_id}/tags", response_model=DocumentResponse)
+def set_tags(document_id: int, request: TagsRequest, db: Session = Depends(get_db)):
+    """
+    Belgenin etiketlerini verilen listeyle degistirir (ekleme degil, yerine koyma).
+    Bos liste gondermek tum etiketleri siler.
+    """
+    try:
+        return _to_response(SearchService(db).set_tags(document_id, request.tags))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{document_id}/reindex", response_model=DocumentResponse)
+def reindex_document(document_id: int, db: Session = Depends(get_db)):
+    """
+    Belgeyi diskteki PDF'inden yeniden okur ve parcalarini bastan uretir.
+    Parcalama/OCR kodu degistiginde belgeyi silip tekrar yuklemeye gerek kalmaz.
+    """
+    service = SearchService(db)
+    # Belgenin varligi burada ayrica kontrol edilir: "belge yok" (404) ile
+    # "PDF diskte yok" (400) ayrimini hata metnine bakarak yapmak kirilgandi,
+    # iki mesaj da "bulunamadi" geciyor.
+    if not service.get_document(document_id):
+        raise HTTPException(status_code=404, detail="Dokuman bulunamadi.")
+    try:
+        return _to_response(service.reindex_document(document_id))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Yeniden indeksleme hatasi: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

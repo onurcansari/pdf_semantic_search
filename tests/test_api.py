@@ -1,8 +1,9 @@
 """
 Uctan uca API testleri.
 
-Belge rolleri (standart / rapor) ve uc arama kapsaminin (tek belge, tek rol,
-tum belgeler) HTTP katmanindan ChromaDB'ye kadar dogru calistigini dogrular.
+Belge rolleri (standart / rapor), uc arama kapsami (tek belge, tek rol, tum
+belgeler), etiketler ve yeniden indeksleme HTTP katmanindan ChromaDB'ye kadar
+dogru calisiyor mu, bunu dogrular.
 
 Izolasyon: testler kendi gecici SQLite dosyasini, kendi ChromaDB dizinini ve
 kendi uploads klasorunu kullanir; proje kokundeki pdf_search.db ve
@@ -349,7 +350,9 @@ class TestFileAndDelete:
 # adlandirilirsa arayuz sessizce bozulur -- hata vermez, sadece "undefined"
 # gosterir ya da sayfaya atlamaz. Bu testler o sessiz kirilmayi yakalar.
 # ui.html'de yeni bir alan okunmaya baslanirsa buraya da eklenmeli.
-UI_DOC_FIELDS = {"id", "display_name", "status", "total_pages", "file_size_kb", "role"}
+UI_DOC_FIELDS = {
+    "id", "display_name", "status", "total_pages", "file_size_kb", "role", "tags",
+}
 UI_RESULT_FIELDS = {"document_id", "document_title", "page", "role", "similarity", "text", "highlight"}
 UI_STATS_FIELDS = {"standard_count", "report_count", "indexed_chunk_count"}
 
@@ -436,3 +439,161 @@ class TestEskiParcalar:
 
         store._collection.delete(ids=["eski_parca_0"])
         store._lexical.clear()
+
+
+# ── Etiketler ────────────────────────────────────────────────────────────
+
+class TestEtiketler:
+    """
+    Etiket rolden bagimsiz, serbest siniflandirma: yuklemede verilebilir,
+    sonradan degistirilebilir, listeleme onunla suzulebilir.
+    """
+
+    @pytest.fixture
+    def etiketli(self, client, pdf_path):
+        r = _upload(client, pdf_path, role="REPORT", title="Etiketli Rapor",
+                    tags="kaynak, 2024")
+        assert r.status_code == 201, r.text
+        yield r.json()
+        client.delete(f"/api/documents/{r.json()['id']}")
+
+    def test_yuklemede_verilen_etiketler_kaydedilir(self, etiketli):
+        assert etiketli["tags"] == ["kaynak", "2024"]
+
+    def test_etiketsiz_yukleme_bos_liste_doner(self, client, pdf_path):
+        r = _upload(client, pdf_path, role="REPORT", title="Etiketsiz")
+        try:
+            assert r.json()["tags"] == []
+        finally:
+            client.delete(f"/api/documents/{r.json()['id']}")
+
+    def test_etiketler_degistirilebilir(self, client, etiketli):
+        r = client.put(f"/api/documents/{etiketli['id']}/tags",
+                       json={"tags": ["yeni", "  Kaynak  ", "kaynak"]})
+        assert r.status_code == 200, r.text
+        # Normalize edilir: bosluk kirpilir, tekrar ayiklanir.
+        assert r.json()["tags"] == ["yeni", "Kaynak"]
+
+    def test_bos_liste_etiketleri_siler(self, client, etiketli):
+        client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": ["x"]})
+        r = client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": []})
+        assert r.json()["tags"] == []
+
+    def test_olmayan_belgeye_etiket_404(self, client):
+        r = client.put("/api/documents/99999/tags", json={"tags": ["x"]})
+        assert r.status_code == 404
+
+    def test_listeleme_etikete_gore_suzulur(self, client, etiketli, report):
+        client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": ["suzgec-testi"]})
+        ids = [d["id"] for d in client.get("/api/documents/?tag=suzgec-testi").json()]
+        assert ids == [etiketli["id"]]
+
+    def test_etiket_suzgeci_buyuk_kucuk_harf_duyarsiz(self, client, etiketli):
+        client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": ["İmalat"]})
+        ids = [d["id"] for d in client.get("/api/documents/?tag=IMALAT").json()]
+        assert ids == [etiketli["id"]]
+
+    def test_etiket_ve_rol_suzgeci_birlikte(self, client, etiketli):
+        client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": ["ortak"]})
+        assert client.get("/api/documents/?tag=ortak&role=REPORT").json()
+        assert client.get("/api/documents/?tag=ortak&role=STANDARD").json() == []
+
+    def test_etiket_listesi_sayilarla_doner(self, client, etiketli):
+        client.put(f"/api/documents/{etiketli['id']}/tags", json={"tags": ["sayim-testi"]})
+        r = client.get("/api/documents/tags")
+        assert r.status_code == 200
+        kayit = next(t for t in r.json() if t["tag"] == "sayim-testi")
+        assert kayit["document_count"] == 1
+
+    def test_tags_yolu_id_ile_cakismiyor(self, client):
+        """/tags, /{document_id} kalibindan ONCE tanimli olmali."""
+        r = client.get("/api/documents/tags")
+        assert r.status_code == 200
+        assert isinstance(r.json(), list)
+
+
+# ── Yeniden indeksleme ───────────────────────────────────────────────────
+
+class TestYenidenIndeksleme:
+    """
+    Yeniden indeksleme belgeyi diskteki PDF'inden bastan okur. Parcalama ya da
+    OCR kodu degistiginde belgeyi silip tekrar yuklemeye gerek birakmaz.
+    """
+
+    @pytest.fixture
+    def belge(self, client, pdf_path):
+        r = _upload(client, pdf_path, role="REPORT", title="Yeniden Indeks Testi")
+        assert r.status_code == 201, r.text
+        yield r.json()
+        client.delete(f"/api/documents/{r.json()['id']}")
+
+    def test_yeniden_indeksleme_ayni_sonucu_uretir(self, client, belge):
+        r = client.post(f"/api/documents/{belge['id']}/reindex")
+        assert r.status_code == 200, r.text
+        guncel = r.json()
+        assert guncel["status"] == "COMPLETED"
+        assert guncel["total_pages"] == belge["total_pages"]
+        assert guncel["chunk_count"] == belge["chunk_count"]
+
+    def test_yeniden_indekslemeden_sonra_arama_calisir(self, client, belge):
+        client.post(f"/api/documents/{belge['id']}/reindex")
+        hits = client.post(f"/api/documents/{belge['id']}/search",
+                           json={"query": "vibration"}).json()
+        assert hits
+        assert all(h["document_id"] == belge["id"] for h in hits)
+
+    def test_yeniden_indeksleme_parcalari_cogaltmaz(self, client, belge):
+        """add_chunks eski parcalari silmezse ayni metin iki kez donerdi."""
+        client.post(f"/api/documents/{belge['id']}/reindex")
+        hits = client.post(f"/api/documents/{belge['id']}/search",
+                           json={"query": "vibration", "top_k": 30}).json()
+        ids = [h["chunk_id"] for h in hits]
+        assert len(ids) == len(set(ids))
+
+    def test_etiketler_yeniden_indekslemede_korunur(self, client, belge):
+        client.put(f"/api/documents/{belge['id']}/tags", json={"tags": ["kalici"]})
+        r = client.post(f"/api/documents/{belge['id']}/reindex")
+        assert r.json()["tags"] == ["kalici"]
+
+    def test_rol_yeniden_indekslemede_korunur(self, client, pdf_path):
+        r = _upload(client, pdf_path, role="STANDARD", title="Standart",
+                    standard_code="ISO 9001")
+        belge = r.json()
+        try:
+            yeni = client.post(f"/api/documents/{belge['id']}/reindex").json()
+            assert yeni["role"] == "STANDARD"
+            assert yeni["standard_code"] == "ISO 9001"
+            # Rol filtresi yeniden indekslenen parcalari da bulmali.
+            hits = client.post("/api/documents/search",
+                               json={"query": "vibration", "role": "STANDARD",
+                                     "top_k": 30}).json()
+            assert belge["id"] in {h["document_id"] for h in hits}
+        finally:
+            client.delete(f"/api/documents/{belge['id']}")
+
+    def test_olmayan_belge_404(self, client):
+        assert client.post("/api/documents/99999/reindex").status_code == 404
+
+    def test_pdf_diskte_yoksa_400(self, client, pdf_path):
+        """
+        Dosya elle silinmisse yeniden indeksleme anlasilir bir hata vermeli.
+
+        Dosya gercekten diskten siliniyor (os.path.exists yamalamak yerine):
+        yama istegin baska yerlerini de etkiliyor ve testi gerceklikten
+        koparıyordu. Yuklenen dosyanin adi uuid onekli oldugu icin klasorun
+        yukleme oncesi/sonrasi farki alinir.
+        """
+        from src.api.routes import documents_router as dr
+
+        oncesi = set(os.listdir(dr.UPLOAD_DIR))
+        belge = _upload(client, pdf_path, role="REPORT", title="Dosyasi Silinecek").json()
+        try:
+            yeni = set(os.listdir(dr.UPLOAD_DIR)) - oncesi
+            assert len(yeni) == 1, yeni
+            os.remove(os.path.join(dr.UPLOAD_DIR, yeni.pop()))
+
+            r = client.post(f"/api/documents/{belge['id']}/reindex")
+            assert r.status_code == 400
+            assert "diskte bulunamadi" in r.json()["detail"]
+        finally:
+            client.delete(f"/api/documents/{belge['id']}")

@@ -4,14 +4,22 @@ PDF yukleme, indeksleme ve anlamsal arama ("semantic Ctrl+F") is mantigi.
 
 Uc arama kapsami var: tek belge icinde, tek roldeki belgelerde (ornegin tum
 standartlar) ve tum belgelerde.
+
+Belgeler ayrica etiketlenebilir ve parcalama/okuma kodu degistiginde yeniden
+indekslenebilir; ikisi de belgeyi silip tekrar yuklemeye gerek birakmaz.
 """
 import os
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from src.domain.entities.document import Document, DocumentRole, DocumentStatus
+from src.domain.entities.document import (
+    Document,
+    DocumentRole,
+    DocumentStatus,
+    fold_tag,
+)
 from src.infrastructure.repositories.document_repository import DocumentRepository
 from src.rag.chunker import TextChunker
 from src.rag.pdf_extractor import PDFExtractor
@@ -36,6 +44,7 @@ class SearchService:
         standard_code: Optional[str] = None,
         standard_version: Optional[str] = None,
         issuing_body: Optional[str] = None,
+        tags: Optional[List[str]] = None,
     ) -> Document:
         """PDF'i kaydeder, metnini cikarir, parcalar ve vektor veritabanina indeksler."""
         document = Document(
@@ -48,38 +57,61 @@ class SearchService:
             standard_code=standard_code,
             standard_version=standard_version,
             issuing_body=issuing_body,
+            tags=tags or [],
         )
         saved = self._repo.save(document)
 
+        self._index(saved.id, file_path, role, title)
+        return self._repo.get_by_id(saved.id)
+
+    def reindex_document(self, document_id: int) -> Document:
+        """
+        Belgeyi diskteki PDF'inden yeniden okur ve parcalarini bastan uretir.
+
+        Parcalama ya da metin okuma kodu degistiginde (chunk boyutu, OCR,
+        cumle bolme) eski belgeler eski parcalarla kalir; bu onlari silip
+        tekrar yuklemeye gerek birakmadan guncelleme yoludur. Vektor
+        koleksiyonundaki eski parcalar add_chunks icinde silinir.
+        """
+        document = self._repo.get_by_id(document_id)
+        if not document:
+            raise ValueError(f"Dokuman bulunamadi: id={document_id}")
+        if not document.file_path or not os.path.exists(document.file_path):
+            raise ValueError("Belgenin PDF dosyasi diskte bulunamadi, yeniden indekslenemez.")
+
+        self._index(document.id, document.file_path, document.role, document.title)
+        return self._repo.get_by_id(document_id)
+
+    def _index(self, document_id: int, file_path: str, role: DocumentRole, title: str) -> None:
+        """PDF'i okur, parcalar ve vektor veritabanina yazar; durumu gunceller."""
         try:
-            self._repo.update_status(saved.id, DocumentStatus.PROCESSING)
+            self._repo.update_status(document_id, DocumentStatus.PROCESSING)
 
             # Taranmis sayfa varsa dosya, metin katmani eklenmis haliyle degistirilir
             # ki arayuz bu sayfalarda da vurgulama yapabilsin.
             extracted = self._extractor.extract(file_path, searchable_output_path=file_path)
-            chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=saved.id)
-            self._vector_store.add_chunks(chunks, document_id=saved.id, role=role)
+            chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=document_id)
+            self._vector_store.add_chunks(chunks, document_id=document_id, role=role)
 
-            if self._repo.get_by_id(saved.id) is None:
+            if self._repo.get_by_id(document_id) is None:
                 # Belge islenirken silindi. Parcalari geride birakma.
-                self._vector_store.delete_by_document(saved.id)
+                self._vector_store.delete_by_document(document_id)
                 raise ValueError("Belge islenirken silindi.")
 
-            self._repo.update_status(
-                saved.id,
+            self._repo.update_index_result(
+                document_id,
                 DocumentStatus.COMPLETED,
                 total_pages=extracted.total_pages,
                 chunk_count=len(chunks),
             )
             logger.info(
-                f"Dokuman indekslendi: '{title}' (id={saved.id}, role={role.value}, {len(chunks)} chunk)"
+                f"Dokuman indekslendi: '{title}' (id={document_id}, role={role.value}, "
+                f"{len(chunks)} chunk)"
             )
         except Exception as e:
-            self._repo.update_status(saved.id, DocumentStatus.FAILED)
+            self._repo.update_status(document_id, DocumentStatus.FAILED)
             logger.error(f"Dokuman islenirken hata: {e}")
             raise
-
-        return self._repo.get_by_id(saved.id)
 
     def search(self, document_id: int, query: str, top_k: int = 8) -> List[SearchResult]:
         """Dokuman icinde anlamsal arama yapar (Ctrl+F'in anlamsal karsiligi)."""
@@ -109,8 +141,34 @@ class SearchService:
         if not query or not query.strip():
             raise ValueError("Arama sorgusu bos olamaz.")
 
-    def list_documents(self, role: Optional[DocumentRole] = None) -> List[Document]:
-        return self._repo.get_all(role=role)
+    def list_documents(
+        self, role: Optional[DocumentRole] = None, tag: Optional[str] = None
+    ) -> List[Document]:
+        return self._repo.get_all(role=role, tag=tag)
+
+    def set_tags(self, document_id: int, tags: List[str]) -> Document:
+        """Belgenin etiketlerini degistirir (verilen liste eskisinin yerine gecer)."""
+        document = self._repo.update_tags(document_id, tags)
+        if document is None:
+            raise ValueError(f"Dokuman bulunamadi: id={document_id}")
+        return document
+
+    def list_tags(self) -> List[Dict[str, object]]:
+        """
+        Kullanilan tum etiketleri belge sayisiyla dondurur, cok kullanilan once.
+
+        Arayuz etiket suzgecini bu listeden kurar; boylece kullanici etiketin
+        yazimini hatirlamak zorunda kalmaz.
+        """
+        counts: Dict[str, Dict[str, object]] = {}
+        for document in self._repo.get_all():
+            for tag in document.tags:
+                entry = counts.setdefault(fold_tag(tag), {"tag": tag, "document_count": 0})
+                entry["document_count"] = int(entry["document_count"]) + 1
+        return sorted(
+            counts.values(),
+            key=lambda e: (-int(e["document_count"]), str(e["tag"]).lower()),
+        )
 
     def get_stats(self) -> dict:
         """Arayuzdeki ozet satiri icin belge ve parca sayilari."""

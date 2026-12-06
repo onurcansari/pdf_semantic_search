@@ -1,5 +1,11 @@
 """Document entity testleri (roller: standart + rapor)."""
-from src.domain.entities.document import Document, DocumentRole, DocumentStatus
+from src.domain.entities.document import (
+    MAX_TAG_LENGTH,
+    MAX_TAGS,
+    Document,
+    DocumentRole,
+    DocumentStatus,
+)
 
 
 class TestDocument:
@@ -76,3 +82,49 @@ class TestDocument:
         assert doc.issuing_body == "US DoD"
         # Kod None oldugu icin kunyeli gosterim yerine sade baslik donmeli
         assert doc.display_name == "Rapor"
+
+
+class TestEtiketler:
+    """
+    Etiketler rolden bagimsiz serbest siniflandirma. Entity bunlari
+    normalize eder: ayirici karakter temizlenir, tekrarlar ayiklanir,
+    karsilastirma Turkce i/I farkini gozetir.
+    """
+
+    def test_bos_ve_bosluklu_etiketler_atilir(self):
+        doc = Document(title="Rapor", tags=["  kaynak  ", "", "   ", None, "2024"])
+        assert doc.tags == ["kaynak", "2024"]
+
+    def test_tekrarlar_buyuk_kucuk_harf_farkina_bakilmadan_ayiklanir(self):
+        doc = Document(title="Rapor", tags=["Kaynak", "kaynak", "KAYNAK"])
+        assert doc.tags == ["Kaynak"]
+
+    def test_turkce_i_harfi_ayni_etiket_sayilir(self):
+        doc = Document(title="Rapor", tags=["İmalat", "imalat"])
+        assert doc.tags == ["İmalat"]
+
+    def test_ayirici_karakter_etiketten_atilir(self):
+        """Virgul saklama bicimindeki ayirici: etiket icinde kalirsa tek etiket ikiye bolunur."""
+        doc = Document(title="Rapor", tags=["ISO,9001"])
+        assert doc.tags == ["ISO 9001"]
+
+    def test_uzun_etiket_kirpilir(self):
+        doc = Document(title="Rapor", tags=["e" * 100])
+        assert len(doc.tags[0]) == MAX_TAG_LENGTH
+
+    def test_etiket_sayisi_sinirlanir(self):
+        doc = Document(title="Rapor", tags=[f"etiket{i}" for i in range(MAX_TAGS + 10)])
+        assert len(doc.tags) == MAX_TAGS
+
+    def test_metin_girdi_virgulden_bolunur(self):
+        doc = Document(title="Rapor", tags="kaynak, 2024 ,, kaynak")
+        assert doc.tags == ["kaynak", "2024"]
+
+    def test_etiket_yoksa_bos_liste(self):
+        assert Document(title="Rapor").tags == []
+
+    def test_has_tag_buyuk_kucuk_harf_duyarsiz(self):
+        doc = Document(title="Rapor", tags=["Kaynak Yontemi"])
+        assert doc.has_tag("kaynak yontemi")
+        assert doc.has_tag("  KAYNAK YONTEMI  ")
+        assert not doc.has_tag("kaynak")

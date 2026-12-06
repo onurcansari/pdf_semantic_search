@@ -243,6 +243,66 @@
   .ask-item .ask-a.error { color: var(--danger); }
   .ask-note { font-size: 11px; color: var(--text-dim); margin: 6px 0 0; }
 
+  /* Cevap modu: aramanin bulduklarindan uretilen, kaynak gosteren tek cevap */
+  .answer-box {
+    border: 1px solid var(--accent);
+    background: var(--accent-dim);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .answer-box[hidden] { display: none; }
+  .answer-box .answer-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; color: var(--text-dim); margin-bottom: 6px;
+  }
+  .answer-box .answer-body p { margin: 0 0 6px; }
+  .answer-box .answer-body ul { margin: 0 0 6px; padding-left: 18px; }
+  .answer-box .answer-body.pending { color: var(--text-dim); font-style: italic; }
+  .answer-box .answer-body.error { color: var(--danger); }
+  .answer-box .answer-note { font-size: 10.5px; color: var(--text-dim); margin: 6px 0 0; }
+  .answer-box .answer-close {
+    background: none; border: none; color: var(--text-dim); cursor: pointer;
+    font-size: 15px; line-height: 1; padding: 0 2px;
+  }
+  .answer-box .answer-close:hover { color: var(--text); }
+  /* Cevabin icindeki [1] [2] kaynak numaralari: tiklaninca o pasaja gider */
+  .cite {
+    display: inline-block; min-width: 16px; padding: 0 4px; margin: 0 1px;
+    border: 1px solid var(--accent); border-radius: 4px; background: var(--panel);
+    color: var(--accent); font-size: 10.5px; font-weight: 700; cursor: pointer;
+    vertical-align: baseline;
+  }
+  .cite:hover { background: var(--accent); color: #fff; }
+
+  /* Etiketler */
+  .doc-item .doc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tag-chip {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px;
+    background: var(--border); color: var(--text-dim); border: none; cursor: pointer;
+  }
+  .tag-chip:hover { background: var(--accent); color: #fff; }
+  .doc-item.active .tag-chip { background: rgba(255, 255, 255, 0.22); color: #eef3ff; }
+  .doc-item .doc-actions { display: flex; gap: 2px; }
+  .doc-item .doc-actions button {
+    background: none; border: none; padding: 2px; border-radius: 5px; cursor: pointer;
+    color: var(--text-dim); opacity: 0; transition: opacity .12s;
+  }
+  .doc-item:hover .doc-actions button,
+  .doc-item .doc-actions button:focus-visible { opacity: 1; }
+  .doc-item .doc-actions button:hover { color: var(--accent); background: var(--accent-dim); }
+  .doc-item .doc-actions .doc-delete:hover { color: var(--danger); background: rgba(220, 38, 38, 0.12); }
+  .doc-item.active .doc-actions button { color: #e5edff; }
+  .doc-item.active .doc-actions button:hover { color: #fff; background: rgba(0, 0, 0, 0.2); }
+  .tag-editor { display: flex; gap: 4px; margin-top: 2px; }
+  .tag-editor input {
+    flex: 1; min-width: 0; font-size: 11px; padding: 3px 6px;
+    border: 1px solid var(--accent); border-radius: 5px;
+    background: var(--panel); color: var(--text);
+  }
+
   /* Metin secilince secimin yaninda cikan Sor dugmesi. */
   .select-ask {
     position: fixed; z-index: 10; display: none;
@@ -370,6 +430,9 @@
           <input id="stdVersion" type="text" placeholder="Sürüm (örn. 2015)" />
         </div>
       </div>
+      <div class="field-row">
+        <input id="tagsInput" type="text" placeholder="Etiketler (virgülle: 2024, tedarikçi)" />
+      </div>
       <label class="upload-box" id="uploadBox">
         <span id="uploadLabel">Tıkla veya sürükle bırak (.pdf)</span>
         <input type="file" id="fileInput" accept="application/pdf" />
@@ -377,6 +440,11 @@
     </div>
     <div class="sidebar-section doc-list-section">
       <h2>Dokümanlar</h2>
+      <div class="field-row" id="tagFilterRow" hidden>
+        <select id="tagFilter">
+          <option value="">Tüm etiketler</option>
+        </select>
+      </div>
       <ul id="docList"></ul>
     </div>
     <div class="search-section">
@@ -397,7 +465,9 @@
         <div class="search-row">
           <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" />
           <button id="searchBtn">Ara</button>
+          <button id="answerBtn" type="button" title="Bulunan pasajlardan kaynak gösteren tek bir cevap üret" hidden>Cevapla</button>
         </div>
+        <div class="answer-box" id="answerBox" hidden></div>
         <ul id="resultList"></ul>
       </div>
       <div class="tab-panel" id="askPanel" hidden>
@@ -453,6 +523,11 @@ const state = {
   assistantEnabled: false,
   askSelection: null,  // {text, page}: Sor icin secilen kisim
   asking: false,
+  tagFilter: "",       // bos = tum belgeler
+  // Cevap modu: sonuc listesi bu cevabin kaynaklarini gosteriyorsa true olur,
+  // boylece liste [1] [2] numaralariyla cizilir ve cevaptaki numaralar eslesir.
+  answerShown: false,
+  answering: false,
 };
 
 const el = {
@@ -487,6 +562,11 @@ const el = {
   viewerStage: document.getElementById("viewerStage"),
   placeholder: document.getElementById("placeholder"),
   stats: document.getElementById("stats"),
+  tagsInput: document.getElementById("tagsInput"),
+  tagFilterRow: document.getElementById("tagFilterRow"),
+  tagFilter: document.getElementById("tagFilter"),
+  answerBtn: document.getElementById("answerBtn"),
+  answerBox: document.getElementById("answerBox"),
 };
 
 // ── Yardımcılar ──────────────────────────────────────────────────────────
@@ -509,9 +589,48 @@ async function api(path, options) {
 // ── Doküman listesi ──────────────────────────────────────────────────────
 
 async function loadDocuments() {
-  state.documents = await api("/api/documents/");
+  const query = state.tagFilter ? `?tag=${encodeURIComponent(state.tagFilter)}` : "";
+  state.documents = await api(`/api/documents/${query}`);
   renderDocList();
   loadStats().catch(() => {});
+  loadTags().catch(() => {});
+}
+
+// ── Etiketler ────────────────────────────────────────────────────────────
+// Etiket rolden bagimsiz, serbest siniflandirma. Suzgec listesi sunucudan
+// gelir ki kullanici etiketin yazimini hatirlamak zorunda kalmasin.
+
+async function loadTags() {
+  const tags = await api("/api/documents/tags");
+  const current = state.tagFilter;
+  el.tagFilter.innerHTML = '<option value="">Tüm etiketler</option>';
+  for (const t of tags) {
+    const option = document.createElement("option");
+    option.value = t.tag;
+    option.textContent = `${t.tag} (${t.document_count})`;
+    el.tagFilter.appendChild(option);
+  }
+  // Suzgec acikken o etiketin son belgesi silinirse secenek listeden duser;
+  // secimi elde tutmak icin geri eklenir, yoksa suzgec sessizce sifirlanirdi.
+  if (current && !tags.some((t) => t.tag === current)) {
+    const option = document.createElement("option");
+    option.value = current;
+    option.textContent = `${current} (0)`;
+    el.tagFilter.appendChild(option);
+  }
+  el.tagFilter.value = current || "";
+  el.tagFilterRow.hidden = tags.length === 0 && !current;
+}
+
+el.tagFilter.addEventListener("change", async () => {
+  state.tagFilter = el.tagFilter.value;
+  await loadDocuments();
+});
+
+function filterByTag(tag) {
+  state.tagFilter = tag;
+  el.tagFilter.value = tag;
+  loadDocuments().catch((err) => setStatus("Liste alınamadı: " + err.message));
 }
 
 async function loadStats() {
@@ -547,25 +666,120 @@ function renderDocList() {
 
 function buildDocItem(doc) {
   const name = doc.display_name || doc.title;
+  const tags = doc.tags || [];
   const li = document.createElement("li");
   li.className = "doc-item" + (doc.id === state.currentDocId ? " active" : "");
   li.innerHTML = `
     <span>${escapeHtml(name)}</span>
     <span class="meta">${doc.total_pages || "?"} sayfa · ${doc.file_size_kb} KB</span>
+    <div class="doc-tags">
+      ${tags.map((t) => `<button class="tag-chip" type="button" data-tag="${escapeHtml(t)}" title="Bu etikete göre süz">${escapeHtml(t)}</button>`).join("")}
+    </div>
     <span class="status-badge">${doc.status}</span>
-    <button class="doc-delete" type="button" title="Belgeyi sil" aria-label="${escapeHtml(name)} belgesini sil">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
-      </svg>
-    </button>
+    <div class="doc-actions">
+      <button class="doc-tag-edit" type="button" title="Etiketleri düzenle" aria-label="${escapeHtml(name)} etiketlerini düzenle">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0l-7.2-7.2A2 2 0 0 1 2.8 12V4a1 1 0 0 1 1-1h8a2 2 0 0 1 1.4.6l7.2 7.2a2 2 0 0 1 0 2.6Z"/>
+          <circle cx="7.5" cy="7.5" r="1.2"/>
+        </svg>
+      </button>
+      <button class="doc-reindex" type="button" title="Yeniden indeksle" aria-label="${escapeHtml(name)} belgesini yeniden indeksle">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/>
+        </svg>
+      </button>
+      <button class="doc-delete" type="button" title="Belgeyi sil" aria-label="${escapeHtml(name)} belgesini sil">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
+        </svg>
+      </button>
+    </div>
   `;
   li.addEventListener("click", () => selectDocument(doc.id));
+  for (const chip of li.querySelectorAll(".tag-chip")) {
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      filterByTag(chip.dataset.tag);
+    });
+  }
+  li.querySelector(".doc-tag-edit").addEventListener("click", (e) => {
+    e.stopPropagation();
+    editTags(li, doc);
+  });
+  li.querySelector(".doc-reindex").addEventListener("click", (e) => {
+    e.stopPropagation();
+    reindexDocument(doc);
+  });
   li.querySelector(".doc-delete").addEventListener("click", (e) => {
     e.stopPropagation();  // belgeyi secmesin
     deleteDocument(doc);
   });
   return li;
+}
+
+// Etiket satirini yerinde bir girdiye cevirir: Enter kaydeder, Escape iptal eder.
+// Ayri bir ekran ya da tarayici diyalogu yerine satir ici duzenleme, listeden
+// cikmadan birkac belgeyi hizla etiketlemeyi saglar.
+function editTags(li, doc) {
+  if (li.querySelector(".tag-editor")) return;
+  const row = li.querySelector(".doc-tags");
+  row.innerHTML = "";
+  const editor = document.createElement("div");
+  editor.className = "tag-editor";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.value = (doc.tags || []).join(", ");
+  input.placeholder = "Virgülle ayır, boş bırak = etiketleri sil";
+  editor.appendChild(input);
+  row.appendChild(editor);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const save = async () => {
+    if (done) return;
+    done = true;
+    const tags = input.value.split(",").map((t) => t.trim()).filter(Boolean);
+    try {
+      await api(`/api/documents/${doc.id}/tags`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags }),
+      });
+    } catch (err) {
+      alert("Etiket kaydedilemedi: " + err.message);
+    }
+    await loadDocuments();
+  };
+
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") save();
+    if (e.key === "Escape") { done = true; renderDocList(); }
+  });
+  input.addEventListener("blur", save);
+}
+
+// Belgeyi diskteki PDF'inden bastan okur. Parcalama/OCR kodu degistiginde
+// belgeyi silip tekrar yuklemeye gerek kalmaz.
+async function reindexDocument(doc) {
+  const name = doc.display_name || doc.title;
+  if (!confirm(`"${name}" yeniden indekslenecek. Belgenin parçaları baştan üretilir, bu biraz sürebilir. Devam edilsin mi?`)) return;
+  setStatus(`"${truncate(name, 40)}" yeniden indeksleniyor...`);
+  try {
+    await api(`/api/documents/${doc.id}/reindex`, { method: "POST" });
+    setStatus("Yeniden indeksleme tamamlandı.");
+    // Bu belgenin eski arama sonuclari artik gecersiz parca kimlikleri tasiyor.
+    if (state.results.some((r) => r.document_id === doc.id)) clearSearchResults();
+  } catch (err) {
+    setStatus("");
+    alert("Yeniden indeksleme hatası: " + err.message);
+  }
+  await loadDocuments();
 }
 
 function escapeHtml(s) {
@@ -634,12 +848,14 @@ async function uploadFile(file) {
     if (el.stdCode.value.trim()) formData.append("standard_code", el.stdCode.value.trim());
     if (el.stdVersion.value.trim()) formData.append("standard_version", el.stdVersion.value.trim());
   }
+  if (el.tagsInput.value.trim()) formData.append("tags", el.tagsInput.value.trim());
   try {
     const doc = await api("/api/documents/upload", { method: "POST", body: formData });
     el.uploadLabel.textContent = "Tıkla veya sürükle bırak (.pdf)";
     el.fileInput.value = "";
     el.stdCode.value = "";
     el.stdVersion.value = "";
+    el.tagsInput.value = "";
     await loadDocuments();
     await selectDocument(doc.id);
   } catch (err) {
@@ -824,10 +1040,18 @@ function markRange(span, from, to) {
 
 el.scopeSelect.addEventListener("change", () => {
   state.scope = el.scopeSelect.value;
+  hideAnswer();
 });
 
 el.searchBtn.addEventListener("click", runSearch);
 el.queryInput.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+
+function clearSearchResults() {
+  state.results = [];
+  state.activeResultIndex = -1;
+  hideAnswer();
+  renderResultList();
+}
 
 async function runSearch() {
   const query = el.queryInput.value.trim();
@@ -838,6 +1062,7 @@ async function runSearch() {
   }
 
   el.searchBtn.disabled = true;
+  hideAnswer();
   setStatus("Aranıyor...");
   try {
     if (state.scope === "document") {
@@ -896,9 +1121,11 @@ function renderResultList() {
     // Kartta sayfada vurgulanacak cumle gosterilir ki ikisi ayni olsun.
     // Cumle secilemediyse (eski sunucu, bolunemeyen parca) parcanin basi gosterilir.
     const snippet = r.highlight || r.text;
+    // Cevap modunda her sonuc cevaptaki [n] numarasiyla etiketlenir.
+    const number = state.answerShown ? `<span class="cite">${i + 1}</span> ` : "";
     li.innerHTML = `
       <div class="result-head">
-        <span>Sayfa ${r.page}</span>
+        <span>${number}Sayfa ${r.page}</span>
         <span class="sim">%${Math.round(r.similarity * 100)}</span>
       </div>
       ${sourceLine}
@@ -927,6 +1154,125 @@ async function goToResult(index) {
   }
 }
 
+// ── Cevap modu ───────────────────────────────────────────────────────────
+// "Ara" sonuc listesi dondurur; "Cevapla" ayni aramayi yapip bulunan
+// pasajlardan kaynak gosteren tek bir cevap uretir. Cevaptaki [1] [2]
+// numaralari alttaki sonuc listesinin siralarina karsilik gelir: tiklaninca
+// o belgenin o sayfasina gidilir ve cumle vurgulanir. Yapay zeka kapaliysa
+// (sunucuda anahtar yok) dugme hic gorunmez.
+
+el.answerBtn.addEventListener("click", runAnswer);
+
+async function runAnswer() {
+  const query = el.queryInput.value.trim();
+  if (!query) return;
+  if (state.scope === "document" && !state.currentDocId) {
+    alert("Bu kapsam için önce bir doküman seç ya da kapsamı 'Tüm dokümanlarda' yap.");
+    return;
+  }
+  if (state.answering) return;
+
+  state.answering = true;
+  el.answerBtn.disabled = true;
+  el.searchBtn.disabled = true;
+  el.answerBtn.textContent = "Cevaplanıyor...";
+  showAnswerPending();
+  setStatus("Pasajlar aranıyor ve cevap üretiliyor...");
+
+  try {
+    const data = await api("/api/assistant/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        document_id: state.scope === "document" ? state.currentDocId : null,
+        role: state.scope === "standards" ? "STANDARD" : null,
+      }),
+    });
+
+    if (!data.found) {
+      showAnswerError(data.message || "Sorguyla ilgili pasaj bulunamadı.");
+      state.results = [];
+      state.answerShown = false;
+      renderResultList();
+      return;
+    }
+
+    // Kaynaklar aramanin sonuclariyla ayni bicimde: liste ve "sonuca git"
+    // kodu oldugu gibi calisir, cevaptaki numaralar liste sirasiyla eslesir.
+    state.results = data.sources;
+    state.activeResultIndex = -1;
+    state.answerShown = true;
+    renderResultList();
+    showAnswer(data.answer, data.sources.length);
+    if (data.sources.length > 0) await goToResult(0);
+  } catch (err) {
+    showAnswerError(err.message);
+  } finally {
+    state.answering = false;
+    el.answerBtn.disabled = false;
+    el.searchBtn.disabled = false;
+    el.answerBtn.textContent = "Cevapla";
+    setStatus("");
+  }
+}
+
+function answerShell(body, note) {
+  el.answerBox.hidden = false;
+  el.answerBox.innerHTML = `
+    <div class="answer-head">
+      <span>Cevap</span>
+      <button class="answer-close" type="button" title="Cevabı kapat" aria-label="Cevabı kapat">&times;</button>
+    </div>
+    ${body}
+    ${note ? `<p class="answer-note">${note}</p>` : ""}
+  `;
+  el.answerBox.querySelector(".answer-close").addEventListener("click", () => {
+    hideAnswer();
+    renderResultList();
+  });
+}
+
+function showAnswerPending() {
+  answerShell('<div class="answer-body pending">Cevap üretiliyor...</div>', "");
+}
+
+function showAnswerError(message) {
+  state.answerShown = false;
+  answerShell(`<div class="answer-body error">${escapeHtml(message)}</div>`, "");
+}
+
+function showAnswer(text, sourceCount) {
+  // Cevap once metin olarak kacirilir (renderAnswer), sonra [1] gibi kaynak
+  // numaralari tiklanabilir dugmelere cevrilir. Model HTML gonderse bile
+  // calismaz; burada yalnizca kendi urettigimiz isaretleme eklenir.
+  const body = renderAnswer(text).replace(
+    /\[(\d{1,2})\]/g,
+    (match, n) => {
+      const index = Number(n) - 1;
+      if (index < 0 || index >= sourceCount) return match;  // olmayan kaynak: oldugu gibi kalsin
+      return `<button class="cite" type="button" data-source="${index}" title="Kaynağa git">${n}</button>`;
+    },
+  );
+  answerShell(
+    `<div class="answer-body">${body}</div>`,
+    `${sourceCount} pasaja dayanıyor. Numaralara tıklayarak kaynağa gidebilirsin. ` +
+    "Soru ve pasajlar yapay zekâ servisine (Gemini) gönderilir.",
+  );
+}
+
+function hideAnswer() {
+  state.answerShown = false;
+  el.answerBox.hidden = true;
+  el.answerBox.innerHTML = "";
+}
+
+// Cevabin icindeki kaynak numaralari (delegasyon: kutu her cevapta yeniden cizilir)
+el.answerBox.addEventListener("click", (e) => {
+  const cite = e.target.closest(".cite");
+  if (cite && cite.dataset.source !== undefined) goToResult(Number(cite.dataset.source));
+});
+
 // ── Yapay zekâya sor ─────────────────────────────────────────────────────
 // Iki yol var: sayfada metin secip cikan "Sor" dugmesine basmak ya da Sor
 // sekmesine dogrudan soru yazmak. Ikisinde de o sayfanin metni sunucuda
@@ -943,6 +1289,7 @@ async function initAssistant() {
     state.assistantEnabled = false;  // eski sunucu: ozellik yok
   }
   el.tabs.hidden = !state.assistantEnabled;
+  el.answerBtn.hidden = !state.assistantEnabled;
 }
 
 function showTab(name) {

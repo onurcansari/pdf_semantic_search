@@ -17,6 +17,7 @@ _ADDED_DOCUMENT_COLUMNS = {
     "standard_code": "VARCHAR",
     "standard_version": "VARCHAR",
     "issuing_body": "VARCHAR",
+    "tags": "VARCHAR",
 }
 
 

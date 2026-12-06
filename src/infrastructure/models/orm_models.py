@@ -25,4 +25,9 @@ class DocumentModel(Base):
     standard_version = Column(String, nullable=True)
     issuing_body = Column(String, nullable=True)
 
+    # Serbest etiketler, virgulle ayrilmis tek metin olarak. Ayri bir tablo
+    # yerine tek kolon: etiketler yalnizca listeleme ve filtrelemede kullaniliyor,
+    # birkac tane oluyor ve SQLite tarafinda tek kolon LIKE ile yetiyor.
+    tags = Column(String, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)

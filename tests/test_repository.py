@@ -2,8 +2,8 @@
 DocumentRepository testleri.
 
 Standartlar ve raporlar ayni tabloda, role kolonuyla ayrilir; bu testler
-ozellikle rol filtresini, kunye alanlarinin gidis-donusunu ve eski
-veritabanlarina kolonlarin eklenmesini dogruluyor. Gecici SQLite kullanilir,
+ozellikle rol filtresini, kunye alanlarinin ve etiketlerin gidis-donusunu
+ve eski veritabanlarina kolonlarin eklenmesini dogruluyor. Gecici SQLite kullanilir,
 proje veritabanina dokunulmaz.
 """
 import pytest
@@ -139,7 +139,7 @@ class TestEskiVeritabani:
         create_tables(bind=engine)  # ikinci kez calismasi zararsiz olmali
 
         kolonlar = {c["name"] for c in inspect(engine).get_columns("documents")}
-        assert {"role", "standard_code", "standard_version", "issuing_body"} <= kolonlar
+        assert {"role", "standard_code", "standard_version", "issuing_body", "tags"} <= kolonlar
 
         session = sessionmaker(bind=engine)()
         try:
@@ -147,7 +147,82 @@ class TestEskiVeritabani:
             eski = repo.get_all()[0]
             assert eski.role == DocumentRole.REPORT
             assert eski.standard_code is None
+            # Etiket kolonu once yoktu: eski kayitlar etiketsiz sayilir, hata vermez.
+            assert eski.tags == []
             assert [d.id for d in repo.get_all(role=DocumentRole.REPORT)] == [eski.id]
         finally:
             session.close()
         engine.dispose()
+
+
+class TestEtiketler:
+    """
+    Etiketler tek kolonda virgulle ayrilmis metin olarak durur; repository
+    bunu listeye cevirir ve etiket suzgecini entity uzerinden uygular.
+    """
+
+    def test_etiketler_kaydedilir_ve_geri_okunur(self, repo):
+        kayit = repo.save(Document(
+            title="Rapor", original_filename="r.pdf", file_path="/uploads/r.pdf",
+            tags=["kaynak", "2024"],
+        ))
+        assert kayit.tags == ["kaynak", "2024"]
+        assert repo.get_by_id(kayit.id).tags == ["kaynak", "2024"]
+
+    def test_etiketsiz_belge_bos_liste_doner(self, repo):
+        kayit = repo.save(_report())
+        assert repo.get_by_id(kayit.id).tags == []
+
+    def test_update_tags_eskisinin_yerine_gecer(self, repo):
+        kayit = repo.save(Document(
+            title="Rapor", original_filename="r.pdf", file_path="/uploads/r.pdf",
+            tags=["eski"],
+        ))
+        guncel = repo.update_tags(kayit.id, ["yeni", "2025"])
+
+        assert guncel.tags == ["yeni", "2025"]
+        assert repo.get_by_id(kayit.id).tags == ["yeni", "2025"]
+
+    def test_update_tags_bos_liste_etiketleri_siler(self, repo):
+        kayit = repo.save(Document(
+            title="Rapor", original_filename="r.pdf", file_path="/uploads/r.pdf",
+            tags=["silinecek"],
+        ))
+        assert repo.update_tags(kayit.id, []).tags == []
+
+    def test_update_tags_normalize_eder(self, repo):
+        kayit = repo.save(_report())
+        guncel = repo.update_tags(kayit.id, ["  Kaynak  ", "kaynak", ""])
+        assert guncel.tags == ["Kaynak"]
+
+    def test_update_tags_olmayan_belge_none_doner(self, repo):
+        assert repo.update_tags(999, ["x"]) is None
+
+    def test_etiket_suzgeci_tam_eslesme_arar(self, repo):
+        """LIKE ile suzmek "kaynak" ararken "kaynak-yontemi"ni de yakalardi."""
+        a = repo.save(Document(title="A", original_filename="a.pdf", file_path="/a.pdf",
+                               tags=["kaynak"]))
+        repo.save(Document(title="B", original_filename="b.pdf", file_path="/b.pdf",
+                           tags=["kaynak-yontemi"]))
+
+        assert [d.id for d in repo.get_all(tag="kaynak")] == [a.id]
+
+    def test_etiket_suzgeci_buyuk_kucuk_harf_duyarsiz(self, repo):
+        kayit = repo.save(Document(title="A", original_filename="a.pdf", file_path="/a.pdf",
+                                   tags=["İmalat"]))
+        assert [d.id for d in repo.get_all(tag="IMALAT")] == [kayit.id]
+
+    def test_etiket_ve_rol_suzgeci_birlikte_calisir(self, repo):
+        standart = _standard()
+        standart.tags = ["2024"]
+        standart = repo.save(standart)
+        rapor = _report()
+        rapor.tags = ["2024"]
+        repo.save(rapor)
+
+        bulunan = repo.get_all(role=DocumentRole.STANDARD, tag="2024")
+        assert [d.id for d in bulunan] == [standart.id]
+
+    def test_olmayan_etiket_bos_liste_doner(self, repo):
+        repo.save(_report())
+        assert repo.get_all(tag="yok") == []
