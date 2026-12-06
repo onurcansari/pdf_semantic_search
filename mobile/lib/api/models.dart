@@ -184,6 +184,25 @@ class SearchHit {
   /// Sonucun geldigi belgenin turu: "sonuca git" buna gore davranir.
   final MediaType mediaType;
 
+  /// Ayni sonucun kaynak numarasi verilmis kopyasi.
+  ///
+  /// Cevap modunda sunucu sonuclari numaralandiriyor ama goruntuleyicinin
+  /// kendi aramasinda numara yok; cevabin [n] atiflariyla listedeki
+  /// sirayi eslestirmek icin kullaniliyor.
+  SearchHit numbered(int n) => SearchHit(
+        chunkId: chunkId,
+        documentId: documentId,
+        documentTitle: documentTitle,
+        role: role,
+        page: page,
+        similarity: similarity,
+        text: text,
+        highlight: highlight,
+        locator: locator,
+        mediaType: mediaType,
+        number: n,
+      );
+
   /// Vurgulanacak metin: cumle yoksa parcanin kendisi.
   String get highlightText => highlight.isNotEmpty ? highlight : text;
 

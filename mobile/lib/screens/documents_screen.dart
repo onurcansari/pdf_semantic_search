@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../app_scope.dart';
+import '../widgets/result_card.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/upload_sheet.dart';
 import 'settings_screen.dart';
-import 'chat_screen.dart';
 import 'viewer_screen.dart';
 
 /// Ana ekran: yuklenen belgeler, etiket suzgeci, yukleme ve belge islemleri.
@@ -25,7 +25,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   String _tagFilter = '';
   // Sunucunun kabul ettigi uzantilar; dosya secicisini bu kisitlar.
   List<String> _supportedExtensions = const [];
-  bool _assistantEnabled = false;
   bool _loading = true;
   String? _error;
   // Yukleme/yeniden indeksleme surerken gosterilen aciklama.
@@ -52,14 +51,12 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       final tags = await _api.listTags();
       final stats = await _api.getStats();
       final extensions = await _api.supportedExtensions();
-      final assistant = await _api.assistantEnabled();
       if (!mounted) return;
       setState(() {
         _documents = documents;
         _tags = tags;
         _stats = stats;
         _supportedExtensions = extensions;
-        _assistantEnabled = assistant;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -308,49 +305,14 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   @override
   Widget build(BuildContext context) {
     final stats = _stats;
+    // AppBar yok: baslik ve ayarlar kabukta (HomeShell). Bu ekran artik
+    // bir sekme icerigi, kendi basina bir sayfa degil.
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Anlamsal Arama'),
-        bottom: stats == null
-            ? null
-            : PreferredSize(
-                preferredSize: const Size.fromHeight(24),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '${stats.standardCount} standart · ${stats.reportCount} rapor · '
-                    '${stats.indexedChunkCount} indeksli parça',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ),
-        actions: [
-          // Sohbet yalnizca yapay zeka aciksa anlamli; anahtar yoksa
-          // sunucu zaten 503 donecekti.
-          if (_assistantEnabled)
-            IconButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ChatScreen()),
-              ),
-              icon: const Icon(Icons.forum_outlined),
-              tooltip: 'Belgelerle sohbet et',
-            ),
-          IconButton(
-            onPressed: _loading ? null : _reload,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Yenile',
-          ),
-          IconButton(
-            onPressed: _openSettings,
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Sunucu adresi',
-          ),
-        ],
-      ),
       body: Stack(
         children: [
           Column(
             children: [
+              if (stats != null) _buildStatsRow(stats),
               if (_tags.isNotEmpty) _buildTagFilter(),
               Expanded(child: _buildBody()),
             ],
@@ -374,6 +336,34 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
             onPressed: _busyMessage == null ? _pickAndUpload : null,
             icon: const Icon(Icons.upload_file),
             label: const Text('Dosya yükle'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Koleksiyonun ozeti ve yenileme. AppBar kalktigi icin buraya tasindi.
+  Widget _buildStatsRow(CorpusStats stats) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 6, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${stats.standardCount} standart · ${stats.reportCount} rapor · '
+              '${stats.indexedChunkCount} indeksli parça',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          IconButton(
+            onPressed: _loading ? null : _reload,
+            icon: const Icon(Icons.refresh, size: 20),
+            tooltip: 'Yenile',
+            visualDensity: VisualDensity.compact,
           ),
         ],
       ),
@@ -457,7 +447,9 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
-        padding: const EdgeInsets.only(bottom: 88),
+        // Iki yuzen dugme ust uste duruyor: son kart altlarinda
+        // kalmasin diye liste asagidan bosluk birakiyor.
+        padding: const EdgeInsets.only(bottom: 150),
         children: [
           for (final (label, docs) in groups)
             if (docs.isNotEmpty) ...[
@@ -503,83 +495,146 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     return '${document.totalPages} ${document.mediaType.unitName}';
   }
 
+  /// Dosya boyutu.
+  ///
+  /// Iki ayri durum "0 KB" yaziyordu ve ikisi de yanlis bilgiydi:
+  /// baglantiyla eklenen videonun diskte dosyasi yok, kucuk bir JSON ise
+  /// yuvarlanip sifir gorunuyordu. Birincisi kaynaga, ikincisi esige gore
+  /// ayriliyor.
+  String _boyutMetni(Document document) {
+    if (document.isEmbedded || document.fileSizeKb <= 0) return 'bağlantı';
+    if (document.fileSizeKb < 1) return '<1 KB';
+    return '${document.fileSizeKb.toStringAsFixed(0)} KB';
+  }
+
   Widget _buildDocumentTile(Document document) {
     final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      leading: Icon(
-        _typeIcon(document),
-        color: document.isStandard ? scheme.tertiary : scheme.primary,
-      ),
-      title: Text(document.displayName),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${_unitSummary(document)} · ${document.fileSizeKb.toStringAsFixed(0)} KB'
-            '${document.isReady ? '' : ' · ${document.status}'}',
-          ),
-          if (document.tags.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Wrap(
-                spacing: 4,
-                runSpacing: 2,
-                children: [
-                  for (final tag in document.tags)
-                    // Etikete dokunmak o etikete gore suzer.
-                    ActionChip(
-                      label: Text(tag, style: const TextStyle(fontSize: 11)),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onPressed: () {
-                        setState(() => _tagFilter = tag);
-                        _reload();
-                      },
+    final metinler = Theme.of(context).textTheme;
+
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openDocument(document),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Tur rozeti: listeye bakan kullanici neyin video, neyin
+              // Word oldugunu bir bakista ayirt edebilmeli.
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: document.isStandard
+                      ? scheme.tertiaryContainer
+                      : scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  _typeIcon(document),
+                  size: 20,
+                  color: document.isStandard
+                      ? scheme.onTertiaryContainer
+                      : scheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      document.displayName,
+                      style: metinler.titleSmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Text(
+                          '${_unitSummary(document)} · '
+                          '${_boyutMetni(document)}',
+                          style: metinler.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        if (!document.isReady) ...[
+                          const SizedBox(width: 6),
+                          // Hazir olmayan belge aramada cikmaz; durumu
+                          // gorunur olmali.
+                          Text(
+                            document.status,
+                            style: metinler.bodySmall
+                                ?.copyWith(color: scheme.error),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (document.tags.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final tag in document.tags)
+                              // Etikete dokunmak o etikete gore suzer.
+                              TagPill(
+                                tag: tag,
+                                onTap: () {
+                                  setState(() => _tagFilter = tag);
+                                  _reload();
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                onSelected: (action) {
+                  switch (action) {
+                    case 'tags':
+                      _editTags(document);
+                    case 'reindex':
+                      _reindex(document);
+                    case 'delete':
+                      _delete(document);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'tags',
+                    child: ListTile(
+                      leading: Icon(Icons.label_outline),
+                      title: Text('Etiketleri düzenle'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'reindex',
+                    child: ListTile(
+                      leading: Icon(Icons.refresh),
+                      title: Text('Yeniden indeksle'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: ListTile(
+                      leading: Icon(Icons.delete_outline),
+                      title: Text('Sil'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
                 ],
               ),
-            ),
-        ],
-      ),
-      isThreeLine: document.tags.isNotEmpty,
-      onTap: () => _openDocument(document),
-      trailing: PopupMenuButton<String>(
-        onSelected: (action) {
-          switch (action) {
-            case 'tags':
-              _editTags(document);
-            case 'reindex':
-              _reindex(document);
-            case 'delete':
-              _delete(document);
-          }
-        },
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: 'tags',
-            child: ListTile(
-              leading: Icon(Icons.label_outline),
-              title: Text('Etiketleri düzenle'),
-              contentPadding: EdgeInsets.zero,
-            ),
+            ],
           ),
-          PopupMenuItem(
-            value: 'reindex',
-            child: ListTile(
-              leading: Icon(Icons.refresh),
-              title: Text('Yeniden indeksle'),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-          PopupMenuItem(
-            value: 'delete',
-            child: ListTile(
-              leading: Icon(Icons.delete_outline),
-              title: Text('Sil'),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -591,14 +646,40 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.picture_as_pdf_outlined, size: 56),
-            const SizedBox(height: 12),
+            Icon(
+              _tagFilter.isEmpty ? Icons.folder_open : Icons.label_off_outlined,
+              size: 56,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+            const SizedBox(height: 14),
             Text(
               _tagFilter.isEmpty
-                  ? 'Henüz doküman yok.\nAşağıdaki düğmeyle bir dosya yükle.'
-                  : '"$_tagFilter" etiketli doküman yok.',
+                  ? 'Henüz belge yok'
+                  : '"$_tagFilter" etiketli belge yok',
+              style: Theme.of(context).textTheme.titleMedium,
               textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 8),
+            Text(
+              _tagFilter.isEmpty
+                  ? 'PDF, Word, JSON, fotoğraf ya da video yükle. '
+                      'Video için bağlantı da verebilirsin.'
+                  : 'Süzgeci kaldırıp tüm belgelere bakabilirsin.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            if (_tagFilter.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: () {
+                  setState(() => _tagFilter = '');
+                  _reload();
+                },
+                child: const Text('Süzgeci kaldır'),
+              ),
+            ],
           ],
         ),
       ),

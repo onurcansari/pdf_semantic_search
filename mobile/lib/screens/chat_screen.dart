@@ -109,18 +109,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // AppBar yok: baslik kabukta (HomeShell). Temizleme dugmesi giris
+    // satirinin yanina tasindi.
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sohbet'),
-        actions: [
-          if (_messages.isNotEmpty)
-            IconButton(
-              tooltip: 'Sohbeti temizle',
-              onPressed: _busy ? null : () => setState(_messages.clear),
-              icon: const Icon(Icons.delete_sweep_outlined),
-            ),
-        ],
-      ),
       body: Column(
         children: [
           Expanded(
@@ -247,6 +238,12 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           const SizedBox(width: 8),
+          if (_messages.isNotEmpty)
+            IconButton(
+              tooltip: 'Sohbeti temizle',
+              onPressed: _busy ? null : () => setState(_messages.clear),
+              icon: const Icon(Icons.delete_sweep_outlined),
+            ),
           FilledButton(
             onPressed: _busy ? null : () => _send(),
             child: const Icon(Icons.send),

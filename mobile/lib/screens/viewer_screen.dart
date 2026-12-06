@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../app_scope.dart';
+import '../widgets/result_card.dart';
 import '../widgets/answer_view.dart';
 import '../widgets/ask_sheet.dart';
 
@@ -38,7 +39,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   final TextEditingController _query = TextEditingController();
   final DraggableScrollableController _sheet = DraggableScrollableController();
 
-  SearchScope _scope = SearchScope.document;
+  // Bu paneldeki arama her zaman acik belgede: genel arama ana ekranda.
+  static const SearchScope _scope = SearchScope.document;
   List<SearchHit> _hits = const [];
   AnswerResult? _answer;
   int _activeHit = -1;
@@ -719,8 +721,6 @@ iframe{border:0;width:100%;height:100%}</style></head>
                   ),
                 ),
               ),
-              _buildScopeSelector(),
-              const SizedBox(height: 8),
               _buildQueryRow(),
               if (_searchError != null) ...[
                 const SizedBox(height: 10),
@@ -742,30 +742,6 @@ iframe{border:0;width:100%;height:100%}</style></head>
             ],
           ),
         );
-      },
-    );
-  }
-
-  Widget _buildScopeSelector() {
-    return DropdownButtonFormField<SearchScope>(
-      initialValue: _scope,
-      isDense: true,
-      decoration: const InputDecoration(
-        labelText: 'Arama kapsamı',
-        border: OutlineInputBorder(),
-        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      ),
-      items: [
-        for (final scope in SearchScope.values)
-          DropdownMenuItem(value: scope, child: Text(scope.label)),
-      ],
-      onChanged: (scope) {
-        if (scope == null) return;
-        setState(() {
-          _scope = scope;
-          // Kapsam degisince eski cevap gecersiz: kaynaklari artik uyusmuyor.
-          _answer = null;
-        });
       },
     );
   }
@@ -842,99 +818,15 @@ iframe{border:0;width:100%;height:100%}</style></head>
       ];
     }
 
-    // Tek belge kapsaminda kaynak satiri gurultu olurdu: hepsi ayni belge.
-    final showSource = _scope != SearchScope.document;
     return [
       for (var i = 0; i < _hits.length; i++)
-        _buildResultTile(i, _hits[i], showSource),
-    ];
-  }
-
-  Widget _buildResultTile(int index, SearchHit hit, bool showSource) {
-    final scheme = Theme.of(context).colorScheme;
-    final active = index == _activeHit;
-    final snippet = hit.highlightText;
-    return Card(
-      elevation: 0,
-      color: active ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-      margin: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
-        onTap: () => _goToHit(index),
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  // Cevap modunda bu numara cevaptaki [n] ile ayni.
-                  if (_answer != null)
-                    Container(
-                      margin: const EdgeInsets.only(right: 6),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: scheme.primary,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '${index + 1}',
-                        style: TextStyle(
-                          color: scheme.onPrimary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  // "Sayfa 2" bir Word belgesinde yanlis olurdu; etiketi
-                  // sunucu belgenin turune gore uretiyor.
-                  Text(hit.locatorLabel, style: const TextStyle(fontSize: 12)),
-                  const Spacer(),
-                  Text(
-                    '%${hit.similarityPercent}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: scheme.primary,
-                    ),
-                  ),
-                ],
-              ),
-              if (showSource)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Row(
-                    children: [
-                      Icon(
-                        hit.role == DocumentRole.standard
-                            ? Icons.menu_book_outlined
-                            : Icons.description_outlined,
-                        size: 13,
-                        color: scheme.outline,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          hit.documentTitle,
-                          style: TextStyle(fontSize: 11, color: scheme.outline),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 6),
-              Text(
-                snippet.length > 220
-                    ? '${snippet.substring(0, 220)}…'
-                    : snippet,
-                style: const TextStyle(fontSize: 13, height: 1.35),
-              ),
-            ],
-          ),
+        ResultCard(
+          hit: _answer == null ? _hits[i] : _hits[i].numbered(i + 1),
+          onTap: () => _goToHit(i),
+          active: i == _activeHit,
+          // Hepsi ayni belgeden: belge adi burada gurultu olurdu.
+          showDocument: false,
         ),
-      ),
-    );
+    ];
   }
 }

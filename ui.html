@@ -440,6 +440,8 @@
   .media-view img, .media-view video { max-width: 100%; max-height: 72vh; border-radius: 8px; }
   /* Gomulu YouTube oynaticisi: 16:9 oraninda, panelin genisligine uyar. */
   .link-row { margin-top: 8px; }
+  .filter-row select { flex: 1; }
+  .result-head .tur { opacity: .85; }
   .embed-exit { align-self: flex-end; font-size: 12px; color: var(--accent, #4a5ea8); }
   .link-row input { flex: 1; }
   .yt-player { width: 100%; max-width: 860px; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; }
@@ -535,6 +537,19 @@
             <option value="all">Tüm dokümanlarda</option>
           </select>
         </div>
+        <div class="field-row filter-row">
+          <select id="typeFilter" title="Dosya türüne göre daralt">
+            <option value="">Tüm türler</option>
+            <option value="PDF">PDF</option>
+            <option value="DOCX">Word</option>
+            <option value="JSON">JSON</option>
+            <option value="IMAGE">Fotoğraf</option>
+            <option value="VIDEO">Video</option>
+          </select>
+          <select id="searchTagFilter" title="Etikete göre daralt">
+            <option value="">Tüm etiketler</option>
+          </select>
+        </div>
         <div class="search-row">
           <input id="queryInput" type="text" placeholder="Ne arıyorsun? (örn. motor bakım periyodu)" />
           <button id="searchBtn">Ara</button>
@@ -606,6 +621,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
 const state = {
   documents: [],
   currentDocId: null,
+  // Ilk acilista ipucu, aramadan sonra "sonuc yok" gosterilsin diye.
+  searched: false,
+  // Arama suzgecleri (sunucu /search ucunda destekliyor).
+  filterTag: "",
+  filterType: "",
   // Acik belgenin turu. Goruntuleyici ve "sonuca git" buna gore dallanir.
   currentMediaType: "PDF",
   // Word/JSON/video icin sunucudan gelen metin birimleri (PDF'te kullanilmaz).
@@ -647,6 +667,8 @@ const el = {
   uploadBox: document.getElementById("uploadBox"),
   uploadLabel: document.getElementById("uploadLabel"),
   urlInput: document.getElementById("urlInput"),
+  typeFilter: document.getElementById("typeFilter"),
+  searchTagFilter: document.getElementById("searchTagFilter"),
   urlBtn: document.getElementById("urlBtn"),
   roleSelect: document.getElementById("roleSelect"),
   standardFields: document.getElementById("standardFields"),
@@ -729,6 +751,18 @@ async function loadTags() {
   }
   el.tagFilter.value = current || "";
   el.tagFilterRow.hidden = tags.length === 0 && !current;
+
+  // Arama panelindeki etiket suzgeci de ayni listeyi kullanir; iki yerde
+  // ayri liste tutulsaydi biri guncel kalmazdi.
+  const aranan = state.filterTag;
+  el.searchTagFilter.innerHTML = '<option value="">Tüm etiketler</option>';
+  for (const t of tags) {
+    const option = document.createElement("option");
+    option.value = t.tag;
+    option.textContent = `${t.tag} (${t.document_count})`;
+    el.searchTagFilter.appendChild(option);
+  }
+  el.searchTagFilter.value = aranan || "";
 }
 
 el.tagFilter.addEventListener("change", async () => {
@@ -1103,6 +1137,16 @@ el.uploadBox.addEventListener("drop", (e) => {
 });
 el.fileInput.addEventListener("change", (e) => {
   if (e.target.files.length) uploadFile(e.target.files[0]);
+});
+
+el.typeFilter.addEventListener("change", () => {
+  state.filterType = el.typeFilter.value;
+  if (state.searched) runSearch();
+});
+
+el.searchTagFilter.addEventListener("change", () => {
+  state.filterTag = el.searchTagFilter.value;
+  if (state.searched) runSearch();
 });
 
 el.urlBtn.addEventListener("click", uploadUrl);
@@ -1565,6 +1609,7 @@ async function runSearch() {
   }
 
   el.searchBtn.disabled = true;
+  state.searched = true;
   hideAnswer();
   setStatus("Aranıyor...");
   try {
@@ -1581,6 +1626,10 @@ async function runSearch() {
         body: JSON.stringify({
           query,
           role: state.scope === "standards" ? "STANDARD" : null,
+          // Suzgecler yalnizca secildiginde gonderiliyor; sunucuda null
+          // "suzme" anlamina geliyor.
+          tag: state.filterTag || null,
+          media_type: state.filterType || null,
           top_k: 8,
         }),
       });
@@ -1600,12 +1649,24 @@ async function runSearch() {
   }
 }
 
+// Sonucun hangi tur belgeden geldigi bir bakista anlasilsin.
+const TUR_SIMGESI = {
+  PDF: "📄", DOCX: "📝", JSON: "🧾",
+  IMAGE: "🖼", VIDEO: "🎬",
+};
+
+function turSimgesi(tur) {
+  return TUR_SIMGESI[tur] || TUR_SIMGESI.PDF;
+}
+
 function renderResultList() {
   el.resultList.innerHTML = "";
   if (state.results.length === 0) {
     const li = document.createElement("li");
     li.className = "empty-hint";
-    li.textContent = "Henüz arama yapılmadı.";
+    li.textContent = state.searched
+      ? "Sonuç bulunamadı. Farklı kelimelerle dene ya da süzgeçleri kaldır."
+      : "Aradığın kelimenin birebir geçmesi gerekmez; anlamca en yakın yerleri bulur.";
     el.resultList.appendChild(li);
     return;
   }
@@ -1626,9 +1687,13 @@ function renderResultList() {
     const snippet = r.highlight || r.text;
     // Cevap modunda her sonuc cevaptaki [n] numarasiyla etiketlenir.
     const number = state.answerShown ? `<span class="cite">${i + 1}</span> ` : "";
+    // "Sayfa 2" bir Word belgesinde yanlis olurdu; etiketi sunucu
+    // belgenin turune gore uretiyor (locator). Eski sunucuda yoksa
+    // PDF varsayimiyla sayfaya dusulur.
+    const yer = r.locator || ("Sayfa " + r.page);
     li.innerHTML = `
       <div class="result-head">
-        <span>${number}Sayfa ${r.page}</span>
+        <span>${number}<span class="tur">${turSimgesi(r.media_type)}</span> ${escapeHtml(yer)}</span>
         <span class="sim">%${Math.round(r.similarity * 100)}</span>
       </div>
       ${sourceLine}

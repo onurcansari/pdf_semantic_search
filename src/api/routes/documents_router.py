@@ -83,6 +83,10 @@ class SearchRequest(BaseModel):
 class CorpusSearchRequest(BaseModel):
     query: str
     role: Optional[str] = None
+    # Arayuzdeki suzgecler. Servis bunlari zaten destekliyordu; uc nokta
+    # disari acmadigi icin istemciler kullanamiyordu.
+    tag: Optional[str] = None
+    media_type: Optional[str] = None
     top_k: int = 8
 
 
@@ -120,6 +124,18 @@ class StatsResponse(BaseModel):
     standard_count: int
     report_count: int
     indexed_chunk_count: int
+
+
+def _parse_media_type(raw: Optional[str]) -> Optional[MediaType]:
+    """Taninmayan tur sessizce yoksayilir: suzgec yerine hata vermek,
+    arayuz yeni bir tur gonderdiginde aramayi tamamen bozardi."""
+    if not raw:
+        return None
+    try:
+        return MediaType(raw.strip().upper())
+    except ValueError:
+        logger.warning(f"Taninmayan media_type suzgeci yoksayildi: {raw!r}")
+        return None
 
 
 def _to_response(doc) -> DocumentResponse:
@@ -224,9 +240,16 @@ def search_corpus(request: CorpusSearchRequest, db: Session = Depends(get_db)):
     """Tum belgelerde ya da role=STANDARD / REPORT ile tek roldeki belgelerde anlamsal arama."""
     # try'in disinda: asagidaki `except Exception` 400'u 500'e cevirirdi.
     role = parse_role(request.role)
+    media_type = _parse_media_type(request.media_type)
     service = SearchService(db)
     try:
-        results = service.search_corpus(query=request.query, role=role, top_k=request.top_k)
+        results = service.search_filtered(
+            query=request.query,
+            role=role,
+            tag=request.tag,
+            media_type=media_type,
+            top_k=request.top_k,
+        )
         return _results_to_response(results, service)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

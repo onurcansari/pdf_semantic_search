@@ -143,6 +143,8 @@ class ApiClient {
     required String query,
     required SearchScope scope,
     int? documentId,
+    String? tag,
+    MediaType? mediaType,
     int topK = 8,
   }) async {
     final Object? data;
@@ -159,6 +161,10 @@ class ApiClient {
         'query': query,
         'role':
             scope == SearchScope.standards ? DocumentRole.standard.value : null,
+        // Suzgecler yalnizca secildiginde gonderiliyor; null gondermek
+        // sunucuda "suzme" anlamina geliyor.
+        if (tag != null && tag.isNotEmpty) 'tag': tag,
+        if (mediaType != null) 'media_type': mediaType.value,
         'top_k': topK,
       });
     }

@@ -3,7 +3,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import 'api/api_client.dart';
 import 'app_scope.dart';
-import 'screens/documents_screen.dart';
+import 'screens/home_shell.dart';
 import 'settings.dart';
 
 Future<void> main() async {
@@ -79,7 +79,7 @@ class _PdfSearchAppState extends State<PdfSearchApp> {
         // Ayarlar okunmadan liste istenirse istek varsayilan adrese gider ve
         // kullanici kendi kaydettigi sunucu yerine hata gorur.
         home: _loaded
-            ? const DocumentsScreen()
+            ? const HomeShell()
             : const Scaffold(body: Center(child: CircularProgressIndicator())),
       ),
     );
