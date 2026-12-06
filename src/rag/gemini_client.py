@@ -132,6 +132,29 @@ class GeminiClient:
             # Google dosyayi zaten birkac gun sonra siliyor; bu kritik degil.
             logger.warning(f"Yuklenen dosya silinemedi: {e}")
 
+    def call(self, contents: Any, config: Any):
+        """
+        Modeli cagirir ve ham cevabi dondurur; ana model basarisiz olursa
+        yedegi dener.
+
+        `generate` metin bekleyen isler icindir. Sohbet gibi cevabi arac
+        cagrisi olabilen isler, cevabin yapisina kendileri bakmak zorunda
+        oldugu icin bu metodu kullanir.
+        """
+        models = self._models()
+        for i, model in enumerate(models):
+            try:
+                return self._get_client().models.generate_content(
+                    model=model, contents=contents, config=config,
+                )
+            except Exception as e:
+                code = getattr(e, "code", None)
+                logger.warning(
+                    f"Yapay zeka istegi basarisiz (model={model}, kod={code}): {e}"
+                )
+                if i == len(models) - 1 or code in NO_FALLBACK_CODES:
+                    raise GeminiError(user_message(e)) from e
+
     def generate(
         self,
         contents: Any,
@@ -154,21 +177,7 @@ class GeminiClient:
             thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         )
 
-        models = self._models()
-        for i, model in enumerate(models):
-            try:
-                response = self._get_client().models.generate_content(
-                    model=model, contents=contents, config=config,
-                )
-                break
-            except Exception as e:
-                code = getattr(e, "code", None)
-                logger.warning(
-                    f"Yapay zeka istegi basarisiz (model={model}, kod={code}): {e}"
-                )
-                if i == len(models) - 1 or code in NO_FALLBACK_CODES:
-                    raise GeminiError(user_message(e)) from e
-
+        response = self.call(contents, config)
         answer = (getattr(response, "text", None) or "").strip()
         if not answer:
             raise GeminiError(

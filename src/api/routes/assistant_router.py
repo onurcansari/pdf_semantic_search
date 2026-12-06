@@ -5,6 +5,7 @@ Uc uc var:
   GET  /status  — ozellik acik mi (API anahtari tanimli mi)
   POST /ask     — acik sayfa (ve varsa secilen kisim) hakkinda soru
   POST /answer  — "cevap modu": arama sonuclarina dayanan, kaynak gosteren cevap
+  POST /chat    — sohbet: aramayi modelin kendisi yaptigi, cok turlu asistan
 """
 from typing import List, Optional
 
@@ -20,6 +21,7 @@ from src.application.services.answer_service import (
     AnswerService,
 )
 from src.application.services.assistant_service import AssistantError, AssistantService
+from src.application.services.chat_service import ChatService
 from src.application.services.search_service import SearchService
 from src.infrastructure.database.connection import get_db
 
@@ -175,4 +177,74 @@ def answer(
             )
             for i, source in enumerate(result.sources)
         ],
+    )
+
+
+# ── Sohbet ──────────────────────────────────────────────────────────────────
+
+class ChatMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant|model)$")
+    content: str
+
+
+class ChatRequest(BaseModel):
+    # Gecmis sunucuda tutulmaz, istemci her istekte gonderir: boylece birden
+    # fazla sekme ve mobil istemci ayni anda calisabilir, sunucu yeniden
+    # baslatildiginda sohbet kaybolmaz.
+    messages: List[ChatMessage] = Field(min_length=1, max_length=40)
+
+
+class ChatToolCall(BaseModel):
+    """Modelin hangi araci hangi argumanlarla cagirdigi."""
+
+    name: str
+    args: dict = {}
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    # Cevaptaki [1], [2] numaralariyla ayni sirada; arayuz atiflari buna baglar.
+    sources: List[AnswerSourceResponse] = []
+    tool_calls: List[ChatToolCall] = []
+
+
+@router.post("/chat", response_model=ChatResponse)
+def chat(request: ChatRequest, db: Session = Depends(get_db)):
+    """
+    Belgeler hakkinda konusan asistan.
+
+    Cevap modundan farki, aramayi modelin kendisinin yapmasi: soruyu
+    anlayip gerekirse rol ya da etikete gore daraltarak birden fazla arama
+    yapabilir. Kullanilabilecek araclar arama ve listelemeyle sinirlidir.
+    """
+    _require_enabled()
+
+    if request.messages[-1].role not in ("user",):
+        raise HTTPException(status_code=400, detail="Son mesaj kullanicinin olmali.")
+
+    service = ChatService(SearchService(db))
+    try:
+        sonuc = service.chat([m.model_dump() for m in request.messages])
+    except AssistantError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return ChatResponse(
+        reply=sonuc.reply,
+        sources=[
+            AnswerSourceResponse(
+                number=i,
+                chunk_id=r.chunk_id,
+                document_id=r.document_id,
+                document_title=sonuc.titles.get(r.document_id, ""),
+                role=r.role,
+                page=r.page_number,
+                similarity=r.similarity_score,
+                text=r.text,
+                highlight=r.best_sentence,
+            )
+            for i, r in enumerate(sonuc.sources, start=1)
+        ],
+        tool_calls=[ChatToolCall(**c) for c in sonuc.tool_calls],
     )

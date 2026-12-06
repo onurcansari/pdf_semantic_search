@@ -145,6 +145,54 @@ class SearchService:
         self._validate_query(query)
         return self._vector_store.search(query=query, role=role, top_k=top_k)
 
+    # Suzgecli aramada, suzgec sonrasi yeterli sonuc kalsin diye vektor
+    # katmanindan bu katsayi kadar fazla sonuc istenir. Etiket ve dosya turu
+    # parca metadatasinda tutulmuyor (belge duzeyinde bilgiler), bu yuzden
+    # suzme sonuclar geldikten sonra yapiliyor.
+    FILTRE_BUYUTME = 6
+    FILTRE_UST_SINIR = 200
+
+    def search_filtered(
+        self,
+        query: str,
+        role: Optional[DocumentRole] = None,
+        tag: Optional[str] = None,
+        media_type: Optional[MediaType] = None,
+        top_k: int = 8,
+    ) -> List[SearchResult]:
+        """
+        Korpus aramasini belge ozelliklerine gore daraltir.
+
+        Rol, parca metadatasinda oldugu icin vektor katmaninda suzuluyor;
+        etiket ve dosya turu belge duzeyinde bilgiler oldugundan sonuclar
+        geldikten sonra suzuluyor. Suzgec sonrasi liste bosalmasin diye
+        katmandan daha fazla sonuc isteniyor.
+        """
+        self._validate_query(query)
+        if tag is None and media_type is None:
+            return self._vector_store.search(query=query, role=role, top_k=top_k)
+
+        genis = min(top_k * self.FILTRE_BUYUTME, self.FILTRE_UST_SINIR)
+        aday = self._vector_store.search(query=query, role=role, top_k=genis)
+
+        aranan = fold_tag(tag) if tag else None
+        belgeler: Dict[int, Optional[Document]] = {}
+        sonuc: List[SearchResult] = []
+        for r in aday:
+            if r.document_id not in belgeler:
+                belgeler[r.document_id] = self._repo.get_by_id(r.document_id)
+            belge = belgeler[r.document_id]
+            if belge is None:
+                continue
+            if media_type is not None and belge.media_type is not media_type:
+                continue
+            if aranan is not None and not any(fold_tag(t) == aranan for t in belge.tags):
+                continue
+            sonuc.append(r)
+            if len(sonuc) >= top_k:
+                break
+        return sonuc
+
     @staticmethod
     def _validate_query(query: str) -> None:
         if not query or not query.strip():
