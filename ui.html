@@ -403,20 +403,82 @@
     header #stats { margin-left: 0; flex-basis: 100%; }
     #openDocTitle { max-width: 100%; }
   }
+
+  /* ── Coklu bicim gorunumu ─────────────────────────────────────────── */
+
+  /* Belge listesinde dosya turu rozeti. Kullanici listeye bakinca neyin
+     PDF neyin video oldugunu ayirt edebilmeli. */
+  .type-badge {
+    font-size: 10px; font-weight: 700; letter-spacing: .3px;
+    padding: 1px 5px; border-radius: 4px; margin-right: 6px;
+    background: var(--chip-bg, #e8eaf0); color: var(--text-dim);
+    vertical-align: middle;
+  }
+  .type-PDF   { background: #fde8e8; color: #9b2c2c; }
+  .type-DOCX  { background: #e4ecfb; color: #1e4ba8; }
+  .type-JSON  { background: #e6f6ec; color: #1f6f43; }
+  .type-IMAGE { background: #fdf0e3; color: #96571a; }
+  .type-VIDEO { background: #efe6fb; color: #5a2ca0; }
+
+  /* Metin tabanli belgeler (Word, JSON) ve video dokumu icin gorunum.
+     PDF'te sayfa canvas'i var, bunlarda gosterilecek bir sayfa yok. */
+  .unit-view { padding: 16px 20px; max-width: 820px; margin: 0 auto; }
+  .unit-block {
+    background: var(--panel, #fff); border: 1px solid var(--border, #dfe3ea);
+    border-radius: 8px; padding: 12px 14px; margin-bottom: 10px;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.55;
+  }
+  .unit-block.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
+  .unit-no {
+    display: inline-block; font-size: 11px; font-weight: 700;
+    color: var(--text-dim); margin-bottom: 6px;
+  }
+  .unit-block mark { background: #ffe9a8; padding: 0 1px; border-radius: 2px; }
+
+  /* Gorsel ve video sahnesi */
+  .media-view { display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 12px; }
+  .media-view img, .media-view video { max-width: 100%; max-height: 72vh; border-radius: 8px; }
+  .media-text {
+    max-width: 820px; width: 100%; background: var(--panel, #fff);
+    border: 1px solid var(--border, #dfe3ea); border-radius: 8px;
+    padding: 12px 14px; white-space: pre-wrap; line-height: 1.55;
+  }
+
+  /* ── Sohbet ───────────────────────────────────────────────────────── */
+  .chat-log { max-height: 46vh; overflow-y: auto; margin-bottom: 10px; }
+  .chat-empty { color: var(--text-dim); font-size: 13px; line-height: 1.5; }
+  .chat-ornek { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .chat-ornek-btn {
+    background: none; border: 1px dashed var(--border, #dfe3ea); color: var(--accent);
+    border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; text-align: left;
+  }
+  .chat-msg { margin-bottom: 10px; font-size: 13px; line-height: 1.55; }
+  .chat-msg .who { font-weight: 700; font-size: 11px; color: var(--text-dim); display: block; margin-bottom: 2px; }
+  .chat-msg.user .bubble { background: #eef2fb; }
+  .chat-msg .bubble {
+    background: var(--panel, #fff); border: 1px solid var(--border, #dfe3ea);
+    border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word;
+  }
+  .chat-msg.pending .bubble { color: var(--text-dim); font-style: italic; }
+  .chat-msg.error .bubble { border-color: #e3a3a3; color: #9b2c2c; }
+  /* Modelin hangi araclari cagirdigi: kullanici "ne yapti" gorebilsin. */
+  .chat-tools { font-size: 11px; color: var(--text-dim); margin: 2px 0 0 2px; }
+  .chat-alt { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .linkish { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font-size: 12px; }
 </style>
 </head>
 <body>
 
 <header>
-  <h1>PDF Semantic Search</h1>
-  <span class="tag">anlamsal Ctrl+F</span>
+  <h1>Belge Anlamsal Arama</h1>
+  <span class="tag">PDF · Word · JSON · fotoğraf · video</span>
   <span id="stats"></span>
 </header>
 
 <div class="layout">
   <aside class="sidebar">
     <div class="sidebar-section">
-      <h2>PDF Yükle</h2>
+      <h2>Belge Yükle</h2>
       <label class="inline-label" for="roleSelect">Belge rolü</label>
       <div class="field-row">
         <select id="roleSelect">
@@ -434,8 +496,8 @@
         <input id="tagsInput" type="text" placeholder="Etiketler (virgülle: 2024, tedarikçi)" />
       </div>
       <label class="upload-box" id="uploadBox">
-        <span id="uploadLabel">Tıkla veya sürükle bırak (.pdf)</span>
-        <input type="file" id="fileInput" accept="application/pdf" />
+        <span id="uploadLabel">Tıkla veya sürükle bırak</span>
+        <input type="file" id="fileInput" />
       </label>
     </div>
     <div class="sidebar-section doc-list-section">
@@ -448,9 +510,10 @@
       <ul id="docList"></ul>
     </div>
     <div class="search-section">
-      <div class="tabs" id="tabs" role="tablist" hidden>
+      <div class="tabs" id="tabs" role="tablist">
         <button class="tab active" type="button" role="tab" data-tab="search" aria-selected="true">Ara</button>
         <button class="tab" type="button" role="tab" data-tab="ask" aria-selected="false">Sor</button>
+        <button class="tab" type="button" role="tab" data-tab="chat" aria-selected="false">Sohbet</button>
       </div>
       <div class="tab-panel" id="searchPanel">
         <h2>Ara</h2>
@@ -469,6 +532,26 @@
         </div>
         <div class="answer-box" id="answerBox" hidden></div>
         <ul id="resultList"></ul>
+      </div>
+      <div class="tab-panel" id="chatPanel" hidden>
+        <div class="chat-log" id="chatLog">
+          <div class="chat-empty" id="chatEmpty">
+            Belgelerin hakkında soru sor. Asistan aramayı kendisi yapar;
+            gerekirse role, etikete veya dosya türüne göre daraltır.
+            <div class="chat-ornek">
+              <button type="button" class="chat-ornek-btn">Hangi belgeler yüklü?</button>
+              <button type="button" class="chat-ornek-btn">Standartlarda titreşim eşiği kaç?</button>
+            </div>
+          </div>
+        </div>
+        <div class="ask-row">
+          <textarea id="chatInput" rows="2" placeholder="Sorunu yaz (örn. 2026 etiketli raporlarda eşiği aşan var mı?)"></textarea>
+          <button id="chatBtn" class="btn" type="button">Gönder</button>
+        </div>
+        <div class="chat-alt">
+          <button type="button" id="chatClear" class="linkish">Sohbeti temizle</button>
+          <span class="ask-note">Sorular ve bulunan belge metinleri Gemini'ye gönderilir.</span>
+        </div>
       </div>
       <div class="tab-panel" id="askPanel" hidden>
         <div class="ask-context" id="askContext">Önce bir doküman seç.</div>
@@ -497,8 +580,8 @@
     </div>
     <div class="viewer-stage" id="viewerStage">
       <div class="placeholder" id="placeholder">
-        Bir PDF yükle veya listeden seç, sonra ne aradığını yaz.<br/>
-        Eşleşen bölüm otomatik olarak sayfada vurgulanır.
+        Bir belge yükle veya listeden seç, sonra ne aradığını yaz.<br/>
+        Eşleşen bölüm otomatik olarak vurgulanır; videoda o ana atlanır.
       </div>
     </div>
   </main>
@@ -513,6 +596,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
 const state = {
   documents: [],
   currentDocId: null,
+  // Acik belgenin turu. Goruntuleyici ve "sonuca git" buna gore dallanir.
+  currentMediaType: "PDF",
+  // Word/JSON/video icin sunucudan gelen metin birimleri (PDF'te kullanilmaz).
+  units: [],
+  // Yuklenebilen uzantilar; sunucudan alinir, burada ikinci bir liste tutulmaz.
+  supportedExtensions: [],
+  chatMessages: [],
+  chatBusy: false,
   pdfDoc: null,       // pdf.js document proxy
   currentPage: 1,
   totalPages: 0,
@@ -561,6 +652,12 @@ const el = {
   statusText: document.getElementById("statusText"),
   viewerStage: document.getElementById("viewerStage"),
   placeholder: document.getElementById("placeholder"),
+  chatPanel: document.getElementById("chatPanel"),
+  chatLog: document.getElementById("chatLog"),
+  chatEmpty: document.getElementById("chatEmpty"),
+  chatInput: document.getElementById("chatInput"),
+  chatBtn: document.getElementById("chatBtn"),
+  chatClear: document.getElementById("chatClear"),
   stats: document.getElementById("stats"),
   tagsInput: document.getElementById("tagsInput"),
   tagFilterRow: document.getElementById("tagFilterRow"),
@@ -669,9 +766,10 @@ function buildDocItem(doc) {
   const tags = doc.tags || [];
   const li = document.createElement("li");
   li.className = "doc-item" + (doc.id === state.currentDocId ? " active" : "");
+  const tur = doc.media_type || "PDF";
   li.innerHTML = `
-    <span>${escapeHtml(name)}</span>
-    <span class="meta">${doc.total_pages || "?"} sayfa · ${doc.file_size_kb} KB</span>
+    <span><span class="type-badge type-${escapeHtml(tur)}">${escapeHtml(tur)}</span>${escapeHtml(name)}</span>
+    <span class="meta">${birimOzeti(doc)} · ${doc.file_size_kb} KB</span>
     <div class="doc-tags">
       ${tags.map((t) => `<button class="tag-chip" type="button" data-tag="${escapeHtml(t)}" title="Bu etikete göre süz">${escapeHtml(t)}</button>`).join("")}
     </div>
@@ -782,6 +880,164 @@ async function reindexDocument(doc) {
   await loadDocuments();
 }
 
+// ── Coklu bicim yardimcilari ─────────────────────────────────────────────
+
+// Belgenin birimine turune gore ad verir. "4 sayfa" demek bir Word
+// dosyasinda yanlis olurdu: Word'de sayfa yoktur, blok vardir.
+const BIRIM_ADI = { PDF: "sayfa", DOCX: "bölüm", JSON: "kayıt", IMAGE: "görsel", VIDEO: "bölüm" };
+
+function birimOzeti(doc) {
+  const tur = doc.media_type || "PDF";
+  if (tur === "IMAGE") return "görsel";
+  const sayi = doc.total_pages || 0;
+  return `${sayi || "?"} ${BIRIM_ADI[tur] || "birim"}`;
+}
+
+function varsayilanYuklemeMetni() {
+  const liste = state.supportedExtensions;
+  if (!liste.length) return "Tıkla veya sürükle bırak";
+  return "Tıkla veya sürükle bırak (" + liste.join(" ") + ")";
+}
+
+async function loadSupportedTypes() {
+  try {
+    const veri = await api("/api/documents/supported-types");
+    state.supportedExtensions = veri.extensions || [];
+    el.fileInput.accept = state.supportedExtensions.join(",");
+    el.uploadLabel.textContent = varsayilanYuklemeMetni();
+  } catch (err) {
+    // Liste alinamazsa dogrulama sunucuya birakilir; yukleme yine calisir.
+    console.warn("Desteklenen türler alınamadı:", err);
+  }
+}
+
+// ── Sohbet ───────────────────────────────────────────────────────────────
+
+function renderChat() {
+  el.chatLog.innerHTML = "";
+  if (!state.chatMessages.length && !state.chatBusy) {
+    el.chatLog.appendChild(el.chatEmpty);
+    el.chatEmpty.style.display = "";
+    return;
+  }
+  el.chatEmpty.style.display = "none";
+
+  state.chatMessages.forEach((m, i) => {
+    el.chatLog.appendChild(buildChatMessage(m, i));
+  });
+  if (state.chatBusy) {
+    el.chatLog.appendChild(buildChatMessage({ role: "assistant", content: "Arıyor…", pending: true }, -1));
+  }
+  el.chatLog.scrollTop = el.chatLog.scrollHeight;
+}
+
+function buildChatMessage(m, index) {
+  const kap = document.createElement("div");
+  kap.className = "chat-msg " + m.role + (m.pending ? " pending" : "") + (m.error ? " error" : "");
+
+  const kim = document.createElement("span");
+  kim.className = "who";
+  kim.textContent = m.role === "user" ? "Sen" : "Asistan";
+  kap.appendChild(kim);
+
+  // Modelin hangi araclari cagirdigini gostermek, cevabin nereden
+  // geldigini anlasilir kiliyor ve hata ayiklamayi kolaylastiriyor.
+  if (m.tool_calls && m.tool_calls.length) {
+    const araclar = document.createElement("div");
+    araclar.className = "chat-tools";
+    araclar.textContent = m.tool_calls
+      .map((t) => `${t.name}(${t.args && t.args.sorgu ? '"' + t.args.sorgu + '"' : ""})`)
+      .join(" · ");
+    kap.appendChild(araclar);
+  }
+
+  const balon = document.createElement("div");
+  balon.className = "bubble";
+  if (m.role === "assistant" && m.sources && m.sources.length) {
+    // [1] atiflari tiklanabilir olmali: kullanici kaynaga gidebilsin.
+    balon.innerHTML = renderCitations(m.content, index);
+  } else {
+    balon.textContent = m.content;
+  }
+  kap.appendChild(balon);
+  return kap;
+}
+
+// Cevaptaki [1], [2] numaralarini tiklanabilir dugmelere cevirir.
+function renderCitations(text, messageIndex) {
+  return escapeHtml(text).replace(/\[(\d{1,2})\]/g, (tam, no) =>
+    `<button class="cite" type="button" data-msg="${messageIndex}" data-cite="${no}">${no}</button>`
+  );
+}
+
+el.chatLog.addEventListener("click", (e) => {
+  const dugme = e.target.closest(".cite");
+  if (!dugme) return;
+  const mesaj = state.chatMessages[Number(dugme.dataset.msg)];
+  if (!mesaj || !mesaj.sources) return;
+  const kaynak = mesaj.sources[Number(dugme.dataset.cite) - 1];
+  if (kaynak) openChatSource(kaynak);
+});
+
+// Sohbet kaynagina gitme. Kaynaklar arama sonuclariyla ayni bicimde
+// geldigi icin mevcut sonuc listesi ve "sonuca git" kodu yeniden kullanilir.
+async function openChatSource(source) {
+  state.results = [source];
+  state.activeResultIndex = -1;
+  renderResultList();
+  await goToResult(0);
+}
+
+async function sendChat(text) {
+  const soru = (text !== undefined ? text : el.chatInput.value).trim();
+  if (!soru || state.chatBusy) return;
+
+  state.chatMessages.push({ role: "user", content: soru });
+  el.chatInput.value = "";
+  state.chatBusy = true;
+  el.chatBtn.disabled = true;
+  renderChat();
+
+  try {
+    // Gecmis her istekte gonderiliyor: sunucu sohbet durumu tutmuyor.
+    const gecmis = state.chatMessages.map((m) => ({ role: m.role, content: m.content }));
+    const cevap = await api("/api/assistant/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: gecmis }),
+    });
+    state.chatMessages.push({
+      role: "assistant",
+      content: cevap.reply,
+      sources: cevap.sources || [],
+      tool_calls: cevap.tool_calls || [],
+    });
+  } catch (err) {
+    state.chatMessages.push({ role: "assistant", content: err.message, error: true });
+  } finally {
+    state.chatBusy = false;
+    el.chatBtn.disabled = false;
+    renderChat();
+  }
+}
+
+el.chatBtn.addEventListener("click", () => sendChat());
+el.chatInput.addEventListener("keydown", (e) => {
+  // Enter gonderir, Shift+Enter alt satira gecer.
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendChat();
+  }
+});
+el.chatClear.addEventListener("click", () => {
+  state.chatMessages = [];
+  renderChat();
+});
+el.chatLog.addEventListener("click", (e) => {
+  const ornek = e.target.closest(".chat-ornek-btn");
+  if (ornek) sendChat(ornek.textContent.trim());
+});
+
 function escapeHtml(s) {
   const d = document.createElement("div");
   d.textContent = s;
@@ -804,11 +1060,14 @@ function resetViewer() {
   if (state.pdfDoc) state.pdfDoc.destroy();
   state.pdfDoc = null;
   state.currentDocId = null;
+  state.currentMediaType = "PDF";
+  state.units = [];
   state.totalPages = 0;
   state.results = [];
   state.activeResultIndex = -1;
   renderResultList();
   el.viewerStage.innerHTML = "";
+  el.viewerStage.dataset.ready = "";
   el.viewerStage.appendChild(el.placeholder);
   el.placeholder.style.display = "";
   el.pageIndicator.textContent = "-";
@@ -835,8 +1094,13 @@ el.fileInput.addEventListener("change", (e) => {
 });
 
 async function uploadFile(file) {
-  if (!file.name.toLowerCase().endsWith(".pdf")) {
-    alert("Sadece PDF dosyası yüklenebilir.");
+  // Izinli uzantilar sunucudan alinir; burada ikinci bir liste tutulsaydi
+  // yeni bir bicim eklendiginde guncellenmesi unutulurdu.
+  const izinli = state.supportedExtensions;
+  const nokta = file.name.lastIndexOf(".");
+  const uzanti = nokta === -1 ? "" : file.name.slice(nokta).toLowerCase();
+  if (izinli.length && !izinli.includes(uzanti)) {
+    alert("Bu dosya türü yüklenemez.\nYüklenebilenler: " + izinli.join(", "));
     return;
   }
   const role = el.roleSelect.value;
@@ -851,7 +1115,7 @@ async function uploadFile(file) {
   if (el.tagsInput.value.trim()) formData.append("tags", el.tagsInput.value.trim());
   try {
     const doc = await api("/api/documents/upload", { method: "POST", body: formData });
-    el.uploadLabel.textContent = "Tıkla veya sürükle bırak (.pdf)";
+    el.uploadLabel.textContent = varsayilanYuklemeMetni();
     el.fileInput.value = "";
     el.stdCode.value = "";
     el.stdVersion.value = "";
@@ -859,7 +1123,7 @@ async function uploadFile(file) {
     await loadDocuments();
     await selectDocument(doc.id);
   } catch (err) {
-    el.uploadLabel.textContent = "Tıkla veya sürükle bırak (.pdf)";
+    el.uploadLabel.textContent = varsayilanYuklemeMetni();
     alert("Yükleme hatası: " + err.message);
   }
 }
@@ -892,16 +1156,168 @@ async function openPdf(id) {
 }
 
 // Listeden belge secme: PDF'i acar ve onceki arama sonuclarini temizler.
+// Listeden belge secme. Belgenin turu hangi goruntuleyicinin acilacagini
+// belirler; arama sonuclari belge degisince anlamini yitirdigi icin silinir.
 async function selectDocument(id) {
   state.results = [];
   state.activeResultIndex = -1;
   renderResultList();
   try {
+    await openDocument(id);
+  } catch (err) {
+    setStatus("Belge açılamadı: " + err.message);
+  }
+}
+
+// Belgeyi turune gore acar. PDF pdf.js ile sayfa sayfa cizilir; gorsel ve
+// video tarayicinin kendi oynaticisiyla gosterilir; Word, JSON ve video
+// dokumu sunucudan gelen metin birimleri olarak listelenir.
+async function openDocument(id) {
+  const doc = state.documents.find((d) => d.id === id);
+  const tur = (doc && doc.media_type) || "PDF";
+
+  if (state.currentDocId === id && state.currentMediaType === tur && el.viewerStage.dataset.ready === "1") {
+    return;
+  }
+
+  state.currentDocId = id;
+  state.currentMediaType = tur;
+  state.units = [];
+  renderDocList();
+  resetAsk();
+  el.placeholder.style.display = "none";
+  el.openDocTitle.textContent = doc ? (doc.display_name || doc.title) : "";
+
+  if (state.pdfDoc) { state.pdfDoc.destroy(); state.pdfDoc = null; }
+  el.viewerStage.dataset.ready = "";
+
+  if (tur === "PDF") {
     await openPdf(id);
     await renderPage(1);
-  } catch (err) {
-    setStatus("PDF açılamadı: " + err.message);
+  } else if (tur === "IMAGE") {
+    await openImage(id);
+  } else if (tur === "VIDEO") {
+    await openVideo(id);
+  } else {
+    await openUnits(id);
   }
+  el.viewerStage.dataset.ready = "1";
+}
+
+// Sunucudan belgenin metin birimlerini alir (Word blogu, JSON kaydi,
+// video dokumu). Metin saklanmadigi icin istek aninda uretilir.
+async function fetchUnits(id) {
+  state.units = await api(`/api/documents/${id}/units`);
+  return state.units;
+}
+
+async function openImage(id) {
+  setStatus("Görsel yükleniyor...");
+  el.viewerStage.innerHTML = "";
+  el.pageIndicator.textContent = "Görsel";
+
+  const sahne = document.createElement("div");
+  sahne.className = "media-view";
+  const img = document.createElement("img");
+  img.src = `/api/documents/${id}/file`;
+  img.alt = el.openDocTitle.textContent;
+  sahne.appendChild(img);
+  el.viewerStage.appendChild(sahne);
+
+  // Gorselin aranabilir metni (OCR + yapay zeka aciklamasi) altinda
+  // gosteriliyor: kullanici neyin indekslendigini gorebilmeli.
+  try {
+    const birimler = await fetchUnits(id);
+    if (birimler.length && birimler[0].text) {
+      const kutu = document.createElement("div");
+      kutu.className = "media-text";
+      kutu.textContent = birimler[0].text;
+      sahne.appendChild(kutu);
+    }
+  } catch (err) {
+    // Aciklama alinamadiysa gorsel yine de gosterilir.
+    console.warn("Görsel metni alınamadı:", err);
+  }
+  setStatus("");
+}
+
+async function openVideo(id) {
+  setStatus("Video yükleniyor...");
+  el.viewerStage.innerHTML = "";
+  el.pageIndicator.textContent = "Video";
+
+  const sahne = document.createElement("div");
+  sahne.className = "media-view";
+  const video = document.createElement("video");
+  video.id = "mediaPlayer";
+  video.controls = true;
+  video.src = `/api/documents/${id}/file`;
+  sahne.appendChild(video);
+  el.viewerStage.appendChild(sahne);
+
+  // Dokum: her bolume tiklayinca videonun o anina atlanir.
+  try {
+    const birimler = await fetchUnits(id);
+    if (birimler.length) {
+      const liste = document.createElement("div");
+      liste.className = "unit-view";
+      birimler.forEach((u) => {
+        liste.appendChild(buildUnitBlock(u, () => seekVideo(u.number)));
+      });
+      sahne.appendChild(liste);
+    }
+  } catch (err) {
+    console.warn("Video dökümü alınamadı:", err);
+  }
+  setStatus("");
+}
+
+// Word ve JSON: gosterilecek bir sayfa yok, birimler metin olarak listelenir.
+async function openUnits(id) {
+  setStatus("Belge yükleniyor...");
+  el.viewerStage.innerHTML = "";
+
+  const birimler = await fetchUnits(id);
+  el.pageIndicator.textContent = birimler.length ? `${birimler.length} bölüm` : "-";
+
+  const kap = document.createElement("div");
+  kap.className = "unit-view";
+  if (!birimler.length) {
+    kap.textContent = "Bu belgeden metin çıkarılamadı.";
+  }
+  birimler.forEach((u) => kap.appendChild(buildUnitBlock(u)));
+  el.viewerStage.appendChild(kap);
+  setStatus("");
+}
+
+function buildUnitBlock(unit, onClick) {
+  const blok = document.createElement("div");
+  blok.className = "unit-block";
+  blok.dataset.unit = String(unit.number);
+
+  const etiket = document.createElement("span");
+  etiket.className = "unit-no";
+  etiket.textContent = unit.locator;
+  blok.appendChild(etiket);
+
+  const govde = document.createElement("div");
+  govde.textContent = unit.text;
+  blok.appendChild(govde);
+
+  if (onClick) {
+    blok.style.cursor = "pointer";
+    blok.addEventListener("click", onClick);
+  }
+  return blok;
+}
+
+function seekVideo(seconds) {
+  const video = document.getElementById("mediaPlayer");
+  if (!video) return;
+  video.currentTime = Math.max(0, Number(seconds) || 0);
+  video.play().catch(() => {
+    // Tarayici otomatik oynatmayi engelleyebilir; konum yine de ayarlandi.
+  });
 }
 
 async function renderPage(pageNum) {
@@ -1136,6 +1552,9 @@ function renderResultList() {
   });
 }
 
+// Sonuca gitme. Hedefin ne oldugu belgenin turune gore degisir: PDF'te
+// sayfa, Word/JSON'da blok, videoda bir an. Sunucudan gelen `page` alani
+// bunlarin hepsinde birim numarasidir (videoda saniye).
 async function goToResult(index) {
   state.activeResultIndex = index;
   renderResultList();
@@ -1143,15 +1562,78 @@ async function goToResult(index) {
   try {
     // Sonuc baska bir belgedense once o belge acilir.
     if (result.document_id != null && result.document_id !== state.currentDocId) {
-      await openPdf(result.document_id);
+      await openDocument(result.document_id);
     }
     // Sunucu parcanin icinde sorguya en yakin cumleyi seciyor, o vurgulanir.
     // Cumle gelmezse eskisi gibi parcanin basi vurgulanir.
-    state.pendingHighlightText = result.highlight || result.text;
-    await renderPage(result.page);
+    const vurgu = result.highlight || result.text;
+
+    if (state.currentMediaType === "PDF") {
+      state.pendingHighlightText = vurgu;
+      await renderPage(result.page);
+    } else if (state.currentMediaType === "VIDEO") {
+      seekVideo(result.page);
+      focusUnit(result.page, vurgu);
+    } else if (state.currentMediaType === "IMAGE") {
+      // Tek birim var, gidilecek bir yer yok.
+    } else {
+      focusUnit(result.page, vurgu);
+    }
   } catch (err) {
-    setStatus("Doküman açılamadı: " + err.message);
+    setStatus("Belge açılamadı: " + err.message);
   }
+}
+
+// Metin birimini one cikarir, gorus alanina kaydirir ve eslesen cumleyi
+// isaretler. PDF disindaki bicimlerde vurgulamanin karsiligi budur.
+function focusUnit(unitNumber, highlightText) {
+  const bloklar = el.viewerStage.querySelectorAll(".unit-block");
+  let hedef = null;
+  bloklar.forEach((b) => {
+    b.classList.remove("active");
+    if (String(b.dataset.unit) === String(unitNumber)) hedef = b;
+  });
+  if (!hedef) return;
+
+  hedef.classList.add("active");
+  hedef.scrollIntoView({ behavior: "smooth", block: "center" });
+  markInUnit(hedef, highlightText);
+}
+
+// Blogun icinde aranan cumleyi <mark> ile isaretler.
+//
+// Birebir eslesme aranmaz: parcalayici satir sonlarini boslugu cevirdigi
+// icin sonuctan donen cumle, blokta birebir ayni bicimde bulunmayabilir.
+// Bu yuzden bosluklar esnek bir duzenli ifadeye cevriliyor.
+function markInUnit(block, text) {
+  const govde = block.lastElementChild;
+  if (!govde) return;
+  const ham = govde.textContent;
+  govde.textContent = ham;
+  if (!text) return;
+
+  const kelimeler = String(text).trim().split(/\s+/).slice(0, 12);
+  if (!kelimeler.length) return;
+  const desen = kelimeler.map(escapeRegex).join("\\s+");
+
+  let eslesme;
+  try {
+    eslesme = new RegExp(desen, "i").exec(ham);
+  } catch (err) {
+    return;
+  }
+  if (!eslesme) return;
+
+  const once = document.createTextNode(ham.slice(0, eslesme.index));
+  const isaret = document.createElement("mark");
+  isaret.textContent = eslesme[0];
+  const sonra = document.createTextNode(ham.slice(eslesme.index + eslesme[0].length));
+  govde.textContent = "";
+  govde.append(once, isaret, sonra);
+}
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // ── Cevap modu ───────────────────────────────────────────────────────────
@@ -1288,8 +1770,11 @@ async function initAssistant() {
   } catch (_) {
     state.assistantEnabled = false;  // eski sunucu: ozellik yok
   }
+  // Yapay zeka kapaliyken "Sor", "Sohbet" ve "Cevapla" gizlenir; "Ara"
+  // sekmesi tek basina kalacagi icin sekme cubugu da gizlenir.
   el.tabs.hidden = !state.assistantEnabled;
   el.answerBtn.hidden = !state.assistantEnabled;
+  if (!state.assistantEnabled) showTab("search");
 }
 
 function showTab(name) {
@@ -1300,6 +1785,8 @@ function showTab(name) {
   }
   el.searchPanel.hidden = name !== "search";
   el.askPanel.hidden = name !== "ask";
+  el.chatPanel.hidden = name !== "chat";
+  if (name === "chat") el.chatInput.focus();
 }
 
 el.tabs.addEventListener("click", (e) => {
@@ -1461,7 +1948,9 @@ function renderAnswer(text) {
 // ── Başlangıç ────────────────────────────────────────────────────────────
 
 renderAskContext();
+renderChat();
 initAssistant();
+loadSupportedTypes();
 loadDocuments().catch((err) => setStatus("Doküman listesi alınamadı: " + err.message));
 </script>
 </body>

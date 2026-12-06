@@ -407,6 +407,26 @@ class VectorStore:
         except Exception as e:
             logger.warning(f"Eski chunk silerken hata (devam ediliyor): {e}")
 
+    def get_document_chunks(self, document_id: int) -> List[dict]:
+        """
+        Bir belgenin indekslenmis parcalarini sira numarasina gore dondurur.
+
+        Metin yalnizca burada saklaniyor; dosyadan yeniden okumanin pahali
+        oldugu durumlarda (video dokumu) kaynak budur.
+        """
+        stored = self._collection.get(
+            where={"document_id": document_id}, include=["documents", "metadatas"]
+        )
+        parcalar = [
+            {
+                "text": metin,
+                "page_number": int((ust or {}).get("page_number", 0)),
+                "chunk_index": int((ust or {}).get("chunk_index", 0)),
+            }
+            for metin, ust in zip(stored.get("documents") or [], stored.get("metadatas") or [])
+        ]
+        return sorted(parcalar, key=lambda p: (p["page_number"], p["chunk_index"]))
+
     def get_chunk_count(self) -> int:
         return self._collection.count()
 

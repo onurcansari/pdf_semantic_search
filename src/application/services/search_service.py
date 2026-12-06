@@ -237,6 +237,10 @@ class SearchService:
             "indexed_chunk_count": self._vector_store.get_chunk_count(),
         }
 
+    def get_document_chunks(self, document_id: int) -> List[dict]:
+        """Belgenin indekslenmis parcalari (metin + birim numarasi), sirali."""
+        return self._vector_store.get_document_chunks(document_id)
+
     def get_document(self, document_id: int) -> Optional[Document]:
         return self._repo.get_by_id(document_id)
 

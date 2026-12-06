@@ -1,18 +1,22 @@
-# PDF Belgelerinde Anlamsal Arama Yapabilen Doküman Yönetim Sistemi
+# Belgelerde Anlamsal Arama Yapabilen Doküman Yönetim Sistemi
 
 Fırat Üniversitesi Bilgisayar Mühendisliği Tasarım dersi kapsamında geliştirilen takım projesi — kısaca, **Ctrl+F'in anlamsal hali**.
 
-> **Durum:** Anlamsal arama modülünün (embedding, vektör indeksleme, arama API'si, PDF görüntüleyici arayüz ve Android istemcisi) ilk çalışan prototipi tamamlandı. Bu depo, ekibin daha önce planladığı mimariyle uyumlu; aşağıdaki bölümler artık gerçek kurulum/kullanım adımlarını yansıtıyor.
+> **Durum:** Çalışan prototip tamamlandı: embedding, vektör indeksleme, hibrit arama, web arayüzü ve Android istemcisi. Arama artık yalnızca PDF'te değil; Word, JSON, fotoğraf ve videolarda da çalışıyor. Ayrıca aramayı kendisi yapan bir sohbet asistanı var.
 
 ## Proje Hakkında
 
 Klasik arama yöntemleri yalnızca sorgudaki kelimelerin belgede birebir geçip geçmediğine bakar. Kullanıcı aradığı bilgiyi farklı kelimelerle, eş anlamlı ya da farklı çekimlenmiş sözcüklerle ifade ettiğinde ilgili sonuçlar gözden kaçar. Türkçe gibi eklemeli dillerde bu sorun daha da belirgindir.
 
-Bu proje, PDF belgelerinin yüklenip yönetilebildiği ve bu belgelerde **anlama dayalı arama** yapılabilen bir sistem geliştirmeyi amaçlar. Kullanıcı sorusunu doğal bir cümleyle yazar, sistem anlamca en ilgili pasajları belge adı, sayfa numarası ve benzerlik puanıyla birlikte listeler.
+Bu proje, belgelerin yüklenip yönetilebildiği ve bu belgelerde **anlama dayalı arama** yapılabilen bir sistem geliştirmeyi amaçlar. Kullanıcı sorusunu doğal bir cümleyle yazar, sistem anlamca en ilgili pasajları belge adı, konum ve benzerlik puanıyla birlikte listeler.
+
+Arama tek bir dosya türüyle sınırlı değil: PDF'in yanında Word, JSON, fotoğraf ve video da aranabilir. Hepsi aynı listede, aynı puanlamayla sıralanır.
 
 ## Hedefler
 
-- PDF dosyalarından sayfa bilgisi korunarak metin çıkarma, taranmış sayfalar için OCR desteği
+- [x] PDF dosyalarından sayfa bilgisi korunarak metin çıkarma, taranmış sayfalar için OCR desteği
+- [x] Word, JSON, fotoğraf ve videoda da anlamsal arama
+- [x] Aramayı kendisi yapan sohbet asistanı
 - [x] Türkçeyi destekleyen bir embedding modeliyle anlamsal arama — ayrıca çapraz dil (cross-lingual) çalışır: doküman İngilizce, sorgu Türkçe olabilir, veya tam tersi
 - Test kümesinde doğru pasajın ilk 5 sonuç içinde yer alma oranının (Recall@5) en az %80 olması
 - İndekslenmiş yaklaşık 1000 sayfalık koleksiyonda sorgu yanıt süresinin ortalama 1 saniyenin altında olması
@@ -42,6 +46,34 @@ flowchart LR
 7. **Cevap modu (isteğe bağlı):** Sonuç listesi yerine doğrudan cevap isteyebilirsin. Aramanın bulduğu en iyi pasajlar Gemini'ye verilir, model yalnızca o pasajlara dayanarak tek bir cevap yazar ve her bilginin kaynağını `[1]`, `[2]` diye gösterir. Numaraya tıklayınca o pasajın belgesi ve sayfası açılır. Pasaj bulunamazsa model hiç çağrılmaz: dayanak metni olmadan cevap üretmek uydurma riski taşır.
 8. **Yapay zekâya sor (isteğe bağlı):** Kullanıcı sayfada anlamadığı bir kısmı seçip ya da sayfa hakkında soru yazıp Gemini'den sade Türkçe bir açıklama alabilir. Sayfanın metni ve soru modele gönderilir. Kurulum için bkz. [5. Yapay zekâ ile soru sorma](#5-yapay-zekâ-ile-soru-sorma-isteğe-bağlı).
 
+## Desteklenen dosya türleri
+
+| Tür | Nasıl aranabilir hale geliyor | Arama birimi |
+|---|---|---|
+| **PDF** | Sayfa sayfa metin; taranmış sayfalarda OCR | Sayfa |
+| **Word (.docx)** | Başlıklara göre bölünmüş bloklar; tablolar dahil | Blok |
+| **JSON** | Kayıtlar; anahtarlar da indekslenir | Kayıt |
+| **Fotoğraf** | OCR metni + yapay zekânın yazdığı açıklama | Görselin kendisi |
+| **Video** | Gemini'nin ürettiği zaman damgalı döküm (görüntü + ses) | Saniye |
+
+Hepsi **tek bir vektör uzayına** girer. Yani bir arama, PDF'ten gelen bir
+paragrafla bir videodaki anı aynı listede, aynı puanlamayla sıralayabilir.
+Ayrı bir görsel vektör uzayı (CLIP) kurulmadı: ikinci bir uzayın skorları
+metin sonuçlarıyla kıyaslanamaz ve tek sıralı bir liste üretilemezdi.
+
+Bunun bedeli şu: fotoğrafta *görsel benzerlik* araması yapılamaz
+("bu fotoğrafa benzeyenleri bul"). Aranan şey, görselin metne çevrilmiş
+hâlidir.
+
+Yeni bir dosya türü eklemek, `src/rag/extraction.py`'deki sözleşmeyi
+karşılayan bir sınıf yazıp kayda eklemekten ibarettir; arama, parçalama ve
+cevap modu tarafında tek satır değişmez.
+
+> **Not:** Fotoğraf ve video içerikleri açıklama üretilmesi için Google'a
+> (Gemini) gönderilir. Gizli görsellerle kullanmadan önce bunu dikkate alın.
+> Anahtar tanımlı değilse fotoğraflar yalnızca OCR metniyle indekslenir,
+> video ise indekslenemez.
+
 ## Belge rolleri ve arama kapsamları
 
 Her belge yüklenirken bir rol alır:
@@ -60,6 +92,25 @@ Her belge yüklenirken bir rol alır:
 Sonuç başka bir belgedense, tıklandığında o belge açılır, ilgili sayfaya gidilir ve cümle vurgulanır. Üst satırdaki özet (standart / rapor / indeksli parça sayısı) `/api/documents/stats` uç noktasından gelir.
 
 Bu özellikten önce oluşturulmuş `pdf_search.db` dosyalarına eksik kolonlar uygulama açılışında otomatik eklenir; eski belgeler rapor sayılır. Eski parçalara rol bilgisi de ilk rol filtreli aramada eklenir, yeniden indeksleme gerekmez.
+
+### Sohbet asistanı
+
+Arama kutusunun yanında, belgelerle konuşabileceğin bir sekme var. Cevap
+modundan farkı, **aramayı modelin kendisinin yapması**: cevap modunda arama
+bir kez çalışır ve model yalnızca gelen pasajları yazar; sohbette model
+soruyu anlayıp gerekirse role, etikete ya da dosya türüne göre daraltarak
+birden fazla arama yapar, sonucu görür ve gerekirse tekrar arar.
+
+> "2026 etiketli raporlarda titreşim eşiğini aşan parça var mı?"
+
+Modele yalnızca **arama ve listeleme** araçları verildi. Belge silme ya da
+etiket değiştirme bilinçli olarak verilmedi: belgelerin içinde modele
+yönelikmiş gibi görünen bir talimat bulunsa bile en kötü ihtimalle yanlış
+bir arama yaptırabilir, veri kaybettiremez.
+
+Sohbet geçmişi sunucuda tutulmaz; istemci her istekte gönderir. Böylece
+birden fazla sekme aynı anda çalışabilir ve sunucu yeniden başlatıldığında
+sohbet kaybolmaz.
 
 ### Etiketler
 
@@ -81,6 +132,7 @@ Parçalama, OCR ya da cümle bölme kodu değiştiğinde eski belgeler eski par�
 | Vektör veritabanı | ChromaDB |
 | İlişkisel veritabanı | SQLite (doküman metadata) |
 | Ön yüz | Tek sayfalık HTML/JS + pdf.js (ilk prototip; React'e geçiş ekip kararına açık) |
+| Belge okuma | PyMuPDF (PDF + OCR), python-docx (Word), Pillow (görsel) |
 | Mobil | Flutter (native Android istemcisi; PDF görüntüleme pdfrx/pdfium) |
 
 ## Ekip
@@ -175,12 +227,19 @@ pdf-semantic-search/
 ├── src/
 │   ├── domain/          # Document entity (rol + künye), repository interface
 │   ├── infrastructure/  # SQLAlchemy ORM, repository implementasyonu
-│   ├── application/     # SearchService (yukleme, uc arama kapsami, istatistik)
+│   ├── application/     # SearchService, AnswerService, ChatService
 │   ├── api/             # FastAPI route'lari
-│   └── rag/             # PDF okuma, chunking, ChromaDB vektor arama
+│   └── rag/             # Dosya okuma, chunking, ChromaDB vektor arama
+│       ├── extraction.py       # Okuyucu sozlesmesi ve kaydi (registry)
+│       ├── pdf_extractor.py    # PDF + OCR
+│       ├── docx_extractor.py   # Word
+│       ├── json_extractor.py   # JSON
+│       ├── image_extractor.py  # Fotograf (OCR + yapay zeka aciklamasi)
+│       ├── video_extractor.py  # Video (zaman damgali dokum)
+│       └── gemini_client.py    # Gemini cagrisinin tek yeri
 ├── tests/               # Unit testler
-├── uploads/             # Yuklenen PDF'ler (git'e girmez)
-├── ui.html              # Tek sayfalik arayuz (pdf.js ile PDF goruntuleme + vurgulama)
+├── uploads/             # Yuklenen dosyalar (git'e girmez)
+├── ui.html              # Tek sayfalik arayuz (goruntuleyici + arama + sohbet)
 ├── mobile/              # Android istemcisi (Flutter, native arayuz)
 └── main.py              # Uygulama giris noktasi
 ```
@@ -199,10 +258,12 @@ web arayüzündeki davranışın aynısı. Kurulum ve çalıştırma adımları 
 | POST | `/api/documents/upload` | PDF yükle ve indeksle (`role`, `tags`, isteğe bağlı künye alanları) |
 | GET | `/api/documents/` | Yüklenen dokümanları listele (`?role=STANDARD` / `REPORT`, `?tag=...`) |
 | GET | `/api/documents/tags` | Kullanılan etiketler, belge sayılarıyla |
+| GET | `/api/documents/supported-types` | Yüklenebilen dosya uzantıları |
 | GET | `/api/documents/stats` | Standart / rapor / indeksli parça sayıları |
 | POST | `/api/documents/search` | Tüm dokümanlarda arama (`role` ile tek role daraltılır) |
 | GET | `/api/documents/{id}` | Doküman detayı |
-| GET | `/api/documents/{id}/file` | Ham PDF dosyası (görüntüleyici için) |
+| GET | `/api/documents/{id}/file` | Ham dosya (görüntüleyici için; MIME türü dosyadan) |
+| GET | `/api/documents/{id}/units` | Çıkarılan metin birimleri (Word bloğu, JSON kaydı, video dökümü) |
 | POST | `/api/documents/{id}/search` | Doküman içinde anlamsal arama |
 | PUT | `/api/documents/{id}/tags` | Etiketleri değiştir (verilen liste eskisinin yerine geçer) |
 | POST | `/api/documents/{id}/reindex` | Belgeyi diskteki PDF'inden baştan indeksle |
@@ -210,6 +271,7 @@ web arayüzündeki davranışın aynısı. Kurulum ve çalıştırma adımları 
 | GET | `/api/assistant/status` | Yapay zekâ özelliği açık mı (anahtar tanımlı mı) |
 | POST | `/api/assistant/ask` | Bir sayfa ya da seçilen kısım hakkında yapay zekâya soru sor |
 | POST | `/api/assistant/answer` | Cevap modu: aramanın bulduklarından kaynak gösteren tek cevap |
+| POST | `/api/assistant/chat` | Sohbet: aramayı modelin kendisi yaptığı, çok turlu asistan |
 
 ## Temel Kaynaklar
 

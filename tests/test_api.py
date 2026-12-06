@@ -353,8 +353,15 @@ class TestFileAndDelete:
 # ui.html'de yeni bir alan okunmaya baslanirsa buraya da eklenmeli.
 UI_DOC_FIELDS = {
     "id", "display_name", "status", "total_pages", "file_size_kb", "role", "tags",
+    # Arayuz hangi goruntuleyiciyi acacagina buna bakarak karar veriyor.
+    "media_type",
 }
-UI_RESULT_FIELDS = {"document_id", "document_title", "page", "role", "similarity", "text", "highlight"}
+UI_RESULT_FIELDS = {
+    "document_id", "document_title", "page", "role", "similarity", "text", "highlight",
+    # Sonucun nasil adlandirilacagi ("Sayfa 4" / "02:15") ve nereye
+    # atlanacagi bu iki alandan belirleniyor.
+    "locator", "media_type",
+}
 UI_STATS_FIELDS = {"standard_count", "report_count", "indexed_chunk_count"}
 
 
@@ -412,6 +419,61 @@ class TestUiContract:
     def test_pdf_content_type_pdfjs_icin_dogru(self, client, standard):
         r = client.get(f"/api/documents/{standard['id']}/file")
         assert "pdf" in r.headers.get("content-type", "")
+
+    def test_birim_ucu_metin_dondurur(self, client, tmp_path_factory):
+        """Word ve JSON'un gosterilecek sayfasi yok; arayuz metni buradan alir."""
+        doc_id = TestCokluBicim._docx_yukle(
+            client, tmp_path_factory, baslik="Birim Ucu Denemesi"
+        ).json()["id"]
+        birimler = client.get(f"/api/documents/{doc_id}/units").json()
+        assert birimler
+        for b in birimler:
+            assert {"number", "locator", "text"} <= set(b)
+            assert b["text"].strip()
+
+    def test_birim_numaralari_arama_sonuclariyla_eslesir(self, client, tmp_path_factory):
+        """
+        focusUnit, sonucun `page` degerini blogun data-unit'iyle karsilastiriyor.
+        Iki taraf ayni numarayi uretmezse sonuca atlama sessizce calismaz.
+        """
+        doc_id = TestCokluBicim._docx_yukle(
+            client, tmp_path_factory, baslik="Numara Eslesmesi"
+        ).json()["id"]
+        birimler = {b["number"] for b in client.get(f"/api/documents/{doc_id}/units").json()}
+        hits = client.post(
+            f"/api/documents/{doc_id}/search", json={"query": "kaynak"}
+        ).json()
+        assert hits
+        assert all(h["page"] in birimler for h in hits)
+
+    def test_desteklenen_turler_ucu(self, client):
+        """Arayuz dosya secicisini bu listeden kuruyor."""
+        veri = client.get("/api/documents/supported-types").json()
+        assert ".pdf" in veri["extensions"]
+        assert all(u.startswith(".") for u in veri["extensions"])
+
+    def test_arayuz_yeni_alanlari_okuyor(self, client):
+        """
+        ui.html'in sunucunun yeni alanlarini gercekten kullandigini dogrular.
+
+        Tarayicisiz bir kontrol: alanin gonderildigini degil, arayuzde
+        adinin gectigini gosterir. Bu, API degisip arayuz geride kalirsa
+        testin uyarmasi icin yeterli.
+        """
+        sayfa = client.get("/").text
+        for parca in (
+            "media_type",          # goruntuleyici dallanmasi
+            "locator",             # birim etiketi
+            "/units",              # metin birimleri ucu
+            "supported-types",     # yuklenebilir uzantilar
+            "/api/assistant/chat", # sohbet
+        ):
+            assert parca in sayfa, f"arayuz '{parca}' kullanmiyor"
+
+    def test_arayuz_pdf_disi_goruntuleyicileri_tanimliyor(self, client):
+        sayfa = client.get("/").text
+        for fonksiyon in ("openImage", "openVideo", "openUnits", "seekVideo", "focusUnit"):
+            assert fonksiyon in sayfa, f"arayuzde {fonksiyon} yok"
 
 
 # ── Rol bilgisinden once indekslenmis parcalar ──────────────────────────

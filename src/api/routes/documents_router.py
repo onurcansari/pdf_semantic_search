@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.api.routes.params import parse_role, parse_tags
 from src.application.services.search_service import SearchService
-from src.rag.extraction import supported_extensions
+from src.rag.extraction import get_extractor, supported_extensions
 from src.domain.entities.document import DocumentRole, MediaType
 from src.infrastructure.database.connection import get_db
 
@@ -88,6 +88,20 @@ class SearchResultResponse(BaseModel):
     highlight: str = ""
 
 
+class SupportedTypesResponse(BaseModel):
+    """Arayuzun dosya secicisini ve dogrulamasini kurdugu liste."""
+
+    extensions: list[str]
+
+
+class UnitResponse(BaseModel):
+    """Belgeden cikarilan tek bir metin birimi."""
+
+    number: int
+    locator: str
+    text: str
+
+
 class StatsResponse(BaseModel):
     standard_count: int
     report_count: int
@@ -154,6 +168,17 @@ def _results_to_response(results, service) -> list:
 
 # Sabit yollar (/stats, /search) /{document_id} kaliplarindan once gelmeli,
 # yoksa FastAPI "stats"i belge numarasi sanip 422 dondurur.
+
+
+@router.get("/supported-types", response_model=SupportedTypesResponse)
+def supported_types():
+    """
+    Yuklenebilen dosya uzantilari.
+
+    Arayuz bu listeyi kullanir; kendi icinde ikinci bir liste tutsaydi yeni
+    bir bicim eklendiginde guncellenmesi unutulurdu.
+    """
+    return SupportedTypesResponse(extensions=supported_extensions())
 
 @router.get("/", response_model=list[DocumentResponse])
 def list_documents(
@@ -250,6 +275,67 @@ def get_document(document_id: int, db: Session = Depends(get_db)):
     if not document:
         raise HTTPException(status_code=404, detail="Dokuman bulunamadi.")
     return _to_response(document)
+
+
+@router.get("/{document_id}/units", response_model=list[UnitResponse])
+def get_document_units(document_id: int, db: Session = Depends(get_db)):
+    """
+    Belgeden cikarilan metin birimlerini dondurur.
+
+    PDF ve gorseller tarayicida dogrudan gosterilebilir; Word, JSON ve
+    videonun ise gosterilecek bir "sayfasi" yoktur. Arayuz bu uctan gelen
+    metni gosterir: Word'de bloklar, JSON'da kayitlar, videoda zaman
+    damgali bolumler (yani altyazi dokumu).
+
+    Metin saklanmiyor, istek aninda dosyadan yeniden cikariliyor. Word ve
+    JSON icin bu islem ucuz. Video icin degil -- her goruntulemede yeni bir
+    model cagrisi yapilmamasi icin video birimleri vektor katmanindaki
+    parcalardan okunuyor.
+    """
+    service = SearchService(db)
+    document = service.get_document(document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Dokuman bulunamadi.")
+
+    if document.media_type is MediaType.VIDEO:
+        return _units_from_chunks(service, document)
+
+    if not os.path.exists(document.file_path):
+        raise HTTPException(status_code=404, detail="Dosya diskte bulunamadi.")
+    try:
+        extracted = get_extractor(document.file_path).extract(document.file_path)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Belge okunamadi: {e}")
+
+    return [
+        UnitResponse(
+            number=p.page_number,
+            locator=document.media_type.locator_label(p.page_number),
+            text=p.text,
+        )
+        for p in extracted.pages
+    ]
+
+
+def _units_from_chunks(service, document) -> list:
+    """
+    Video birimlerini indekslenmis parcalardan toplar.
+
+    Videoyu yeniden cozumlemek yeni bir model cagrisi demek olurdu; dokum
+    zaten indekslenirken uretildi ve vektor katmaninda duruyor.
+    """
+    parcalar = service.get_document_chunks(document.id)
+    gorulen = {}
+    for parca in parcalar:
+        gorulen.setdefault(parca["page_number"], parca["text"])
+    return [
+        UnitResponse(
+            number=numara,
+            locator=document.media_type.locator_label(numara),
+            text=metin,
+        )
+        for numara, metin in sorted(gorulen.items())
+    ]
 
 
 @router.get("/{document_id}/file")
