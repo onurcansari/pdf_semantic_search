@@ -1,4 +1,5 @@
 """Documents API Route'lari: yukleme, listeleme, anlamsal arama, istatistik, dosya servisi."""
+import mimetypes
 import os
 import shutil
 import uuid
@@ -12,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from src.api.routes.params import parse_role, parse_tags
 from src.application.services.search_service import SearchService
-from src.domain.entities.document import DocumentRole
+from src.rag.extraction import supported_extensions
+from src.domain.entities.document import DocumentRole, MediaType
 from src.infrastructure.database.connection import get_db
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
@@ -42,6 +44,7 @@ class DocumentResponse(BaseModel):
     total_pages: int
     chunk_count: int
     role: str
+    media_type: str
     status: str
     standard_code: Optional[str] = None
     standard_version: Optional[str] = None
@@ -75,6 +78,11 @@ class SearchResultResponse(BaseModel):
     document_title: str
     role: str
     page: int
+    # Birimin kullaniciya gosterilecek adi: "Sayfa 4", "Blok 2", "02:15".
+    # Sunucuda uretiliyor ki web ve mobil ayni etiketi iki yerde
+    # hesaplamasin ve zamanla birbirinden ayrilmasin.
+    locator: str
+    media_type: str
     similarity: float
     text: str
     highlight: str = ""
@@ -96,6 +104,7 @@ def _to_response(doc) -> DocumentResponse:
         total_pages=doc.total_pages,
         chunk_count=doc.chunk_count,
         role=doc.role.value,
+        media_type=doc.media_type.value,
         status=doc.status.value,
         standard_code=doc.standard_code,
         standard_version=doc.standard_version,
@@ -106,28 +115,41 @@ def _to_response(doc) -> DocumentResponse:
 
 def _results_to_response(results, service) -> list:
     """
-    Sonuclara belge adini ekler. Tum belgelerde aramada sonuclar birden fazla
-    belgeden gelebildigi icin arayuz hangi belge oldugunu gostermeli; adlar
-    istek basina bir kez toplanir.
+    Sonuclara belge adini ve tur bilgisini ekler. Tum belgelerde aramada
+    sonuclar birden fazla belgeden gelebildigi icin arayuz hangi belge
+    oldugunu gostermeli; belge bilgileri istek basina bir kez toplanir.
+
+    Birim etiketi ("Sayfa 4", "02:15") burada uretiliyor: belgenin turunu
+    bilen tek yer burasi ve etiketi istemcilerin hesaplamasi, ayni mantigin
+    web ile mobilde iki kez yazilmasi demek olurdu.
     """
-    titles: dict = {}
+    bilgi: dict = {}
     for r in results:
-        if r.document_id not in titles:
+        if r.document_id not in bilgi:
             doc = service.get_document(r.document_id)
-            titles[r.document_id] = doc.display_name if doc else "(silinmis dokuman)"
-    return [
-        SearchResultResponse(
-            chunk_id=r.chunk_id,
-            document_id=r.document_id,
-            document_title=titles[r.document_id],
-            role=r.role,
-            page=r.page_number,
-            similarity=r.similarity_score,
-            text=r.text,
-            highlight=r.best_sentence,
+            bilgi[r.document_id] = (
+                (doc.display_name, doc.media_type)
+                if doc
+                else ("(silinmis dokuman)", MediaType.PDF)
+            )
+    sonuclar = []
+    for r in results:
+        baslik, tur = bilgi[r.document_id]
+        sonuclar.append(
+            SearchResultResponse(
+                chunk_id=r.chunk_id,
+                document_id=r.document_id,
+                document_title=baslik,
+                role=r.role,
+                page=r.page_number,
+                locator=tur.locator_label(r.page_number),
+                media_type=tur.value,
+                similarity=r.similarity_score,
+                text=r.text,
+                highlight=r.best_sentence,
+            )
         )
-        for r in results
-    ]
+    return sonuclar
 
 
 # Sabit yollar (/stats, /search) /{document_id} kaliplarindan once gelmeli,
@@ -183,8 +205,15 @@ def upload_document(
     tags: Optional[str] = Form(None, description="Virgulle ayrilmis etiketler"),
     db: Session = Depends(get_db),
 ):
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Sadece PDF dosyasi yuklenebilir.")
+    # Desteklenen uzantilarin tek kaynagi cikarici kaydi; burada ayri bir
+    # liste tutulsaydi yeni bir bicim eklendiginde guncellenmesi unutulurdu.
+    izinli = supported_extensions()
+    uzanti = os.path.splitext(file.filename or "")[1].lower()
+    if uzanti not in izinli:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Desteklenmeyen dosya turu. Yuklenebilenler: {', '.join(izinli)}",
+        )
 
     # Dosya diske yazilmadan once: gecersiz rolde geride dosya kalmasin.
     parsed_role = parse_role(role) or DocumentRole.REPORT
@@ -230,8 +259,11 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)):
     if not document:
         raise HTTPException(status_code=404, detail="Dokuman bulunamadi.")
     if not os.path.exists(document.file_path):
-        raise HTTPException(status_code=404, detail="PDF dosyasi diskte bulunamadi.")
-    return FileResponse(document.file_path, media_type="application/pdf")
+        raise HTTPException(status_code=404, detail="Dosya diskte bulunamadi.")
+    # Tarayici gorseli gosterip videoyu oynatabilsin diye tur dosyadan
+    # cikariliyor; sabit "application/pdf" PDF disindaki her seyi bozardi.
+    mime, _ = mimetypes.guess_type(document.file_path)
+    return FileResponse(document.file_path, media_type=mime or "application/octet-stream")
 
 
 @router.post("/{document_id}/search", response_model=list[SearchResultResponse])

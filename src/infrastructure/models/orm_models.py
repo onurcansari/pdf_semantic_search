@@ -18,6 +18,10 @@ class DocumentModel(Base):
     chunk_count = Column(Integer, default=0)
     # Standartlar ve raporlar ayni tabloda, bu kolonla ayrilir.
     role = Column(String, default="REPORT", index=True)
+
+    # Dosya turu (PDF / DOCX / JSON / IMAGE / VIDEO). Arama turu bilmez;
+    # bu alan arayuzun sonucu nasil adlandiracagini ve acacagini belirler.
+    media_type = Column(String, default="PDF", index=True)
     status = Column(String, default="PENDING")
 
     # Standarda ozgu kunye (raporlarda NULL kalir)

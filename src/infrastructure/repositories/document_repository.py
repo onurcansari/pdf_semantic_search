@@ -1,6 +1,7 @@
 """DocumentRepository: ORM model <-> domain entity cevirisi."""
 from typing import List, Optional
 
+from loguru import logger
 from sqlalchemy.orm import Session
 
 from src.domain.entities.document import (
@@ -8,6 +9,7 @@ from src.domain.entities.document import (
     Document,
     DocumentRole,
     DocumentStatus,
+    MediaType,
 )
 from src.domain.interfaces.document_repository import IDocumentRepository
 from src.infrastructure.models.orm_models import DocumentModel
@@ -27,6 +29,7 @@ class DocumentRepository(IDocumentRepository):
             total_pages=document.total_pages,
             chunk_count=document.chunk_count,
             role=document.role.value,
+            media_type=document.media_type.value,
             status=document.status.value,
             standard_code=document.standard_code,
             standard_version=document.standard_version,
@@ -110,6 +113,7 @@ class DocumentRepository(IDocumentRepository):
             chunk_count=model.chunk_count,
             # Rol kolonundan once eklenmis kayitlarda deger bos olabilir: rapor sayilir.
             role=DocumentRole(model.role or DocumentRole.REPORT.value),
+            media_type=_media_type(model),
             status=DocumentStatus(model.status),
             standard_code=model.standard_code,
             standard_version=model.standard_version,
@@ -117,6 +121,26 @@ class DocumentRepository(IDocumentRepository):
             tags=_column_to_tags(model.tags),
             created_at=model.created_at,
         )
+
+
+def _media_type(model: DocumentModel) -> MediaType:
+    """
+    Kaydin dosya turunu dondurur.
+
+    media_type kolonu bu alan eklenmeden once olusturulmus kayitlarda
+    bostur; o kayitlar dosya adindan siniflandirilir. Boylece eski bir
+    veritabani yeniden indekslenmeden dogru turu gosterir.
+    """
+    if model.media_type:
+        try:
+            return MediaType(model.media_type)
+        except ValueError:
+            # Elle duzenlenmis ya da ileri surumden gelmis bilinmeyen deger.
+            logger.warning(
+                f"Taninmayan media_type '{model.media_type}' "
+                f"(document_id={model.id}); dosya adindan cikariliyor."
+            )
+    return MediaType.from_filename(model.original_filename or model.file_path or "")
 
 
 def _tags_to_column(tags: List[str]) -> Optional[str]:

@@ -46,6 +46,77 @@ class DocumentRole(str, Enum):
     REPORT = "REPORT"      # Incelenen belge (varsayilan)
 
 
+class MediaType(str, Enum):
+    """
+    Belgenin dosya turu. Aramanin kendisi turu bilmez -- her tur metne
+    cevrilip ayni vektor koleksiyonuna girer -- ama arayuzun sonucu nasil
+    adlandiracagini ve nasil gosterecegini bu alan soyler.
+    """
+
+    PDF = "PDF"
+    DOCX = "DOCX"
+    JSON = "JSON"
+    IMAGE = "IMAGE"
+    VIDEO = "VIDEO"
+
+    @classmethod
+    def from_filename(cls, filename: str) -> "MediaType":
+        """
+        Dosya adindan turu bulur. Taninmayan uzanti PDF sayilir: eski
+        kayitlar tur alani eklenmeden once olusturuldu ve hepsi PDF'ti.
+        """
+        import os
+
+        uzanti = os.path.splitext(filename or "")[1].lower()
+        return _UZANTI_TURU.get(uzanti, cls.PDF)
+
+    @property
+    def unit_name(self) -> str:
+        """Bu turde bir birimin adi ('Sayfa', 'Blok'...). Gorsel icin bostur."""
+        return _BIRIM_ADI[self]
+
+    def locator_label(self, number: int) -> str:
+        """
+        Sonuctaki birimi kullaniciya gosterilecek sekilde adlandirir.
+
+        Videoda birim numarasi saniyedir ve dakika:saniye olarak yazilir;
+        gorselde tek birim vardir, numara anlamsizdir.
+        """
+        if self is MediaType.IMAGE:
+            return "Gorsel"
+        if self is MediaType.VIDEO:
+            dakika, saniye = divmod(max(0, int(number)), 60)
+            return f"{dakika:02d}:{saniye:02d}"
+        return f"{self.unit_name} {number}"
+
+
+_UZANTI_TURU = {
+    ".pdf": MediaType.PDF,
+    ".docx": MediaType.DOCX,
+    ".json": MediaType.JSON,
+    ".png": MediaType.IMAGE,
+    ".jpg": MediaType.IMAGE,
+    ".jpeg": MediaType.IMAGE,
+    ".webp": MediaType.IMAGE,
+    ".bmp": MediaType.IMAGE,
+    ".tif": MediaType.IMAGE,
+    ".tiff": MediaType.IMAGE,
+    ".mp4": MediaType.VIDEO,
+    ".mov": MediaType.VIDEO,
+    ".avi": MediaType.VIDEO,
+    ".mkv": MediaType.VIDEO,
+    ".webm": MediaType.VIDEO,
+}
+
+_BIRIM_ADI = {
+    MediaType.PDF: "Sayfa",
+    MediaType.DOCX: "Blok",
+    MediaType.JSON: "Kayit",
+    MediaType.IMAGE: "Gorsel",
+    MediaType.VIDEO: "An",
+}
+
+
 class DocumentStatus(str, Enum):
     PENDING = "PENDING"
     PROCESSING = "PROCESSING"
@@ -64,6 +135,7 @@ class Document:
     chunk_count: int = 0
     role: DocumentRole = DocumentRole.REPORT
     status: DocumentStatus = DocumentStatus.PENDING
+    media_type: MediaType = MediaType.PDF
 
     # Yalnizca STANDARD rolu icin anlamli, hepsi opsiyonel kunye alanlari.
     standard_code: Optional[str] = None      # "ISO 9001"

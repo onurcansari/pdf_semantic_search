@@ -6,7 +6,6 @@ Istenirse bu sayfalara gorunmez metin katmani eklenmis PDF de kaydedilir.
 Tesseract kurulu degilse bu sayfalar eskisi gibi atlanir ve uyari loglanir.
 """
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,21 +13,12 @@ from loguru import logger
 
 import pymupdf
 
+# Bu iki yapi tum cikaricilarin ortak sozlesmesidir, bkz. src/rag/extraction.py.
+# Buradan da disa aktariliyorlar: eskiden burada tanimliydilar ve projenin
+# baska yerleri hala buradan import ediyor.
+from src.rag.extraction import ExtractedDocument, PageContent
 
-@dataclass
-class PageContent:
-    page_number: int
-    text: str
-    word_count: int
-
-
-@dataclass
-class ExtractedDocument:
-    file_path: str
-    total_pages: int
-    pages: List[PageContent]
-    full_text: str
-    ocr_page_count: int = 0
+__all__ = ["ExtractedDocument", "PageContent", "PDFExtractor"]
 
 
 class PDFExtractor:

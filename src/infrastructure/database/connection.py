@@ -18,6 +18,7 @@ _ADDED_DOCUMENT_COLUMNS = {
     "standard_version": "VARCHAR",
     "issuing_body": "VARCHAR",
     "tags": "VARCHAR",
+    "media_type": "VARCHAR",
 }
 
 

@@ -18,11 +18,12 @@ from src.domain.entities.document import (
     Document,
     DocumentRole,
     DocumentStatus,
+    MediaType,
     fold_tag,
 )
 from src.infrastructure.repositories.document_repository import DocumentRepository
 from src.rag.chunker import TextChunker
-from src.rag.pdf_extractor import PDFExtractor
+from src.rag.extraction import get_extractor
 from src.rag.vector_store import SearchResult, get_vector_store
 
 
@@ -30,7 +31,6 @@ class SearchService:
 
     def __init__(self, db: Session):
         self._repo = DocumentRepository(db)
-        self._extractor = PDFExtractor()
         self._chunker = TextChunker()
         self._vector_store = get_vector_store()
 
@@ -58,6 +58,7 @@ class SearchService:
             standard_version=standard_version,
             issuing_body=issuing_body,
             tags=tags or [],
+            media_type=MediaType.from_filename(original_filename),
         )
         saved = self._repo.save(document)
 
@@ -77,19 +78,27 @@ class SearchService:
         if not document:
             raise ValueError(f"Dokuman bulunamadi: id={document_id}")
         if not document.file_path or not os.path.exists(document.file_path):
-            raise ValueError("Belgenin PDF dosyasi diskte bulunamadi, yeniden indekslenemez.")
+            raise ValueError("Belgenin dosyasi diskte bulunamadi, yeniden indekslenemez.")
 
         self._index(document.id, document.file_path, document.role, document.title)
         return self._repo.get_by_id(document_id)
 
     def _index(self, document_id: int, file_path: str, role: DocumentRole, title: str) -> None:
-        """PDF'i okur, parcalar ve vektor veritabanina yazar; durumu gunceller."""
+        """
+        Dosyayi okur, parcalar ve vektor veritabanina yazar; durumu gunceller.
+
+        Hangi okuyucunun kullanilacagini dosya uzantisi belirler. Buradan
+        sonrasi -- parcalama, embedding, indeksleme -- dosyanin turunu
+        bilmez: her tur ayni metin birimleri sozlesmesine cevrilir.
+        """
         try:
             self._repo.update_status(document_id, DocumentStatus.PROCESSING)
 
+            extractor = get_extractor(file_path)
             # Taranmis sayfa varsa dosya, metin katmani eklenmis haliyle degistirilir
-            # ki arayuz bu sayfalarda da vurgulama yapabilsin.
-            extracted = self._extractor.extract(file_path, searchable_output_path=file_path)
+            # ki arayuz bu sayfalarda da vurgulama yapabilsin. PDF disindaki
+            # okuyucular bu parametreyi yoksayar.
+            extracted = extractor.extract(file_path, searchable_output_path=file_path)
             chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=document_id)
             self._vector_store.add_chunks(chunks, document_id=document_id, role=role)
 

@@ -1,10 +1,13 @@
 """Document entity testleri (roller: standart + rapor)."""
+import pytest
+
 from src.domain.entities.document import (
     MAX_TAG_LENGTH,
     MAX_TAGS,
     Document,
     DocumentRole,
     DocumentStatus,
+    MediaType,
 )
 
 
@@ -128,3 +131,42 @@ class TestEtiketler:
         assert doc.has_tag("kaynak yontemi")
         assert doc.has_tag("  KAYNAK YONTEMI  ")
         assert not doc.has_tag("kaynak")
+
+class TestDosyaTuru:
+    """MediaType: dosya turu tespiti ve birim adlandirma."""
+
+    @pytest.mark.parametrize("ad,beklenen", [
+        ("rapor.pdf", MediaType.PDF),
+        ("talimat.docx", MediaType.DOCX),
+        ("olcum.json", MediaType.JSON),
+        ("foto.jpg", MediaType.IMAGE),
+        ("foto.JPEG", MediaType.IMAGE),
+        ("kayit.mp4", MediaType.VIDEO),
+        ("kayit.MOV", MediaType.VIDEO),
+    ])
+    def test_uzantidan_tur(self, ad, beklenen):
+        assert MediaType.from_filename(ad) is beklenen
+
+    def test_bilinmeyen_uzanti_pdf_sayilir(self):
+        """Tur alani eklenmeden onceki kayitlarin hepsi PDF'ti."""
+        assert MediaType.from_filename("eski_dosya") is MediaType.PDF
+        assert MediaType.from_filename("") is MediaType.PDF
+
+    @pytest.mark.parametrize("tur,numara,beklenen", [
+        (MediaType.PDF, 4, "Sayfa 4"),
+        (MediaType.DOCX, 2, "Blok 2"),
+        (MediaType.JSON, 7, "Kayit 7"),
+        (MediaType.IMAGE, 1, "Gorsel"),
+    ])
+    def test_birim_etiketi(self, tur, numara, beklenen):
+        assert tur.locator_label(numara) == beklenen
+
+    @pytest.mark.parametrize("saniye,beklenen", [
+        (0, "00:00"), (45, "00:45"), (135, "02:15"), (3600, "60:00"),
+    ])
+    def test_videoda_numara_saniyedir(self, saniye, beklenen):
+        """Videoda birim numarasi saniye tutar; arayuz o ana atlayabilsin diye."""
+        assert MediaType.VIDEO.locator_label(saniye) == beklenen
+
+    def test_belge_varsayilan_turu_pdf(self):
+        assert Document(title="a").media_type is MediaType.PDF

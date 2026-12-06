@@ -14,6 +14,7 @@ Not: bu dosya embedding modelini bellege yukler (ilk calistirmada saniyeler
 surer). Hizli geri bildirim icin yalnizca birim testleri kosturmak isterseniz:
     pytest tests/ --ignore=tests/test_api.py
 """
+import io
 import os
 
 import pymupdf
@@ -597,3 +598,118 @@ class TestYenidenIndeksleme:
             assert "diskte bulunamadi" in r.json()["detail"]
         finally:
             client.delete(f"/api/documents/{belge['id']}")
+
+
+class TestCokluBicim:
+    """
+    PDF disindaki bicimler: Word ve JSON.
+
+    Buradaki asil sinav tek tek bicimler degil, hepsinin ayni vektor
+    koleksiyonuna girip tek bir arama sonucunda birlikte siralanmasi.
+    Arama katmani dosya turunu bilmez; bu testler o varsayimi korur.
+    """
+
+    @staticmethod
+    def _docx_yukle(client, tmp_path_factory, baslik="Kaynak Talimati", **data):
+        from docx import Document as WordDocument
+
+        yol = tmp_path_factory.mktemp("docx") / "talimat.docx"
+        belge = WordDocument()
+        belge.add_heading("Kaynak Yontemleri", level=1)
+        belge.add_paragraph("TIG kaynagi ince cidarli parcalarda tercih edilir.")
+        belge.add_heading("Kabul Kriterleri", level=1)
+        belge.add_paragraph("Yuzey catlagi kesinlikle kabul edilmez.")
+        belge.save(yol)
+        with open(yol, "rb") as f:
+            return client.post(
+                "/api/documents/upload",
+                files={"file": ("talimat.docx", f)},
+                data={"title": baslik, **data},
+            )
+
+    @staticmethod
+    def _json_yukle(client, tmp_path_factory, baslik="Olcum Kayitlari", **data):
+        import json as _json
+
+        yol = tmp_path_factory.mktemp("json") / "olcum.json"
+        yol.write_text(
+            _json.dumps(
+                {
+                    "rapor_no": "TR-2026-14",
+                    "olcumler": [
+                        {"parca": "kanat bagi", "titresim_g_rms": 4.8, "sonuc": "RED"},
+                        {"parca": "civata", "titresim_g_rms": 2.1, "sonuc": "KABUL"},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        with open(yol, "rb") as f:
+            return client.post(
+                "/api/documents/upload",
+                files={"file": ("olcum.json", f)},
+                data={"title": baslik, **data},
+            )
+
+    def test_docx_yuklenir_ve_indekslenir(self, client, tmp_path_factory):
+        r = self._docx_yukle(client, tmp_path_factory)
+        assert r.status_code == 201
+        j = r.json()
+        assert j["media_type"] == "DOCX"
+        assert j["status"] == "COMPLETED"
+        assert j["chunk_count"] > 0
+
+    def test_json_yuklenir_ve_indekslenir(self, client, tmp_path_factory):
+        r = self._json_yukle(client, tmp_path_factory)
+        assert r.status_code == 201
+        j = r.json()
+        assert j["media_type"] == "JSON"
+        assert j["chunk_count"] > 0
+
+    def test_desteklenmeyen_tur_400(self, client):
+        r = client.post(
+            "/api/documents/upload",
+            files={"file": ("tablo.xlsx", io.BytesIO(b"veri"), "application/vnd.ms-excel")},
+        )
+        assert r.status_code == 400
+        # Mesaj kullaniciya neyi yukleyebilecegini soylemeli.
+        assert ".docx" in r.json()["detail"]
+
+    def test_tek_arama_butun_bicimleri_kapsar(self, client, tmp_path_factory, standard):
+        """Bir sorgu PDF, DOCX ve JSON sonuclarini ayni listede dondurmeli."""
+        self._docx_yukle(client, tmp_path_factory, baslik="Kaynak Talimati 2")
+        self._json_yukle(client, tmp_path_factory, baslik="Olcum Kayitlari 2")
+
+        r = client.post("/api/documents/search", json={"query": "kabul kriteri", "top_k": 20})
+        assert r.status_code == 200
+        turler = {h["media_type"] for h in r.json()}
+        assert {"PDF", "DOCX", "JSON"} <= turler, f"eksik tur: {turler}"
+
+    def test_sonuclarda_birim_etiketi_dogru(self, client, tmp_path_factory):
+        self._docx_yukle(client, tmp_path_factory, baslik="Etiket Denemesi")
+        r = client.post("/api/documents/search", json={"query": "kaynak yontemi", "top_k": 20})
+        docx_sonuc = [h for h in r.json() if h["media_type"] == "DOCX"]
+        assert docx_sonuc, "DOCX sonucu bulunamadi"
+        # PDF "Sayfa", DOCX "Blok" demeli: sayfa kavrami Word'de yok.
+        assert docx_sonuc[0]["locator"].startswith("Blok ")
+
+    def test_json_sarmalayici_alani_aranabilir(self, client, tmp_path_factory):
+        """Kayit listesini saran rapor_no atlanirsa aranamaz hale gelirdi."""
+        self._json_yukle(client, tmp_path_factory, baslik="Sarmalayici Denemesi")
+        r = client.post("/api/documents/search", json={"query": "TR-2026-14", "top_k": 10})
+        assert any("TR-2026-14" in h["text"] for h in r.json())
+
+    def test_docx_dosyasi_dogru_mime_ile_servis_edilir(self, client, tmp_path_factory):
+        """Sabit application/pdf, PDF disindaki her seyi bozardi."""
+        doc_id = self._docx_yukle(client, tmp_path_factory, baslik="Mime Denemesi").json()["id"]
+        r = client.get(f"/api/documents/{doc_id}/file")
+        assert r.status_code == 200
+        assert "wordprocessingml" in r.headers["content-type"]
+
+    def test_docx_yeniden_indekslenebilir(self, client, tmp_path_factory):
+        doc_id = self._docx_yukle(client, tmp_path_factory, baslik="Yeniden Denemesi").json()["id"]
+        r = client.post(f"/api/documents/{doc_id}/reindex")
+        assert r.status_code == 200
+        assert r.json()["status"] == "COMPLETED"
+        assert r.json()["media_type"] == "DOCX"
