@@ -74,6 +74,18 @@ _KAYIT: Dict[str, tuple] = {
     ".pdf": ("src.rag.pdf_extractor", "PDFExtractor"),
     ".docx": ("src.rag.docx_extractor", "DocxExtractor"),
     ".json": ("src.rag.json_extractor", "JsonExtractor"),
+    ".png": ("src.rag.image_extractor", "ImageExtractor"),
+    ".jpg": ("src.rag.image_extractor", "ImageExtractor"),
+    ".jpeg": ("src.rag.image_extractor", "ImageExtractor"),
+    ".webp": ("src.rag.image_extractor", "ImageExtractor"),
+    ".bmp": ("src.rag.image_extractor", "ImageExtractor"),
+    ".tif": ("src.rag.image_extractor", "ImageExtractor"),
+    ".tiff": ("src.rag.image_extractor", "ImageExtractor"),
+    ".mp4": ("src.rag.video_extractor", "VideoExtractor"),
+    ".mov": ("src.rag.video_extractor", "VideoExtractor"),
+    ".avi": ("src.rag.video_extractor", "VideoExtractor"),
+    ".mkv": ("src.rag.video_extractor", "VideoExtractor"),
+    ".webm": ("src.rag.video_extractor", "VideoExtractor"),
 }
 
 
