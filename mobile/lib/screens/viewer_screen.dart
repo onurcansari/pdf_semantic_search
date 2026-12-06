@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:video_player/video_player.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -46,12 +47,71 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _assistantEnabled = false;
   String? _searchError;
 
+  // PDF disindaki bicimler icin. PDF'te pdfrx kendi icinde tutuyor.
+  List<DocumentUnit> _units = const [];
+  bool _unitsLoading = false;
+  String? _unitsError;
+  int _activeUnit = -1;
+  final ScrollController _unitScroll = ScrollController();
+  final Map<int, GlobalKey> _unitKeys = {};
+  VideoPlayerController? _video;
+  bool _prepared = false;
+
+  MediaType get _type => widget.document.mediaType;
+  bool get _isPdf => _type == MediaType.pdf;
+
   ApiClient get _api => AppScope.of(context).api;
 
   @override
   void initState() {
     super.initState();
     _page = widget.initialHit?.page ?? 1;
+    // Hazirlik initState'te YAPILAMAZ: _api, AppScope.of(context) cagirir ve
+    // InheritedWidget'a initState tamamlanmadan bagimlilik kurulamaz.
+    // didChangeDependencies'e birakiliyor.
+  }
+
+  /// PDF disindaki belgeler icin gereken veriyi hazirlar.
+  ///
+  /// Gorselde dosya dogrudan gosterilir ama altinda indekslenen metni de
+  /// gostermek icin birimler aliniyor: kullanici neyin arandigini gormeli.
+  Future<void> _prepareNonPdf() async {
+    if (_type == MediaType.video) {
+      final controller = VideoPlayerController.networkUrl(
+        _api.documentFileUri(widget.document.id),
+      );
+      _video = controller;
+      controller.initialize().then((_) {
+        if (!mounted) return;
+        setState(() {});
+        final hit = widget.initialHit;
+        // Baska bir belgeden gelen sonuc, acilista o ana atlasin.
+        if (hit != null) _seekVideo(hit.page);
+      }).catchError((Object e) {
+        if (mounted) setState(() => _unitsError = 'Video açılamadı: $e');
+      });
+    }
+
+    setState(() => _unitsLoading = true);
+    try {
+      final units = await _api.listUnits(widget.document.id);
+      if (!mounted) return;
+      setState(() {
+        _units = units;
+        _unitsLoading = false;
+      });
+      final hit = widget.initialHit;
+      if (hit != null && _type != MediaType.image) {
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _focusUnit(hit.page));
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _unitsLoading = false;
+        _unitsError = e.message;
+      });
+    }
   }
 
   @override
@@ -60,6 +120,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _api.assistantEnabled().then((enabled) {
       if (mounted) setState(() => _assistantEnabled = enabled);
     });
+    // didChangeDependencies birden fazla kez cagrilabilir; hazirlik bir kez.
+    if (!_isPdf && !_prepared) {
+      _prepared = true;
+      _prepareNonPdf();
+    }
   }
 
   @override
@@ -68,6 +133,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _searcher.dispose();
     _query.dispose();
     _sheet.dispose();
+    _unitScroll.dispose();
+    _video?.dispose();
     super.dispose();
   }
 
@@ -204,8 +271,44 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
 
     setState(() => _activeHit = index);
-    await _pdf.goToPage(pageNumber: hit.page);
-    _highlight(hit.highlightText);
+
+    // Hedefin ne oldugu belgenin turune gore degisir: PDF'te sayfa,
+    // Word/JSON'da blok, videoda bir an. Sunucudan gelen `page` alani
+    // hepsinde birim numarasidir (videoda saniye).
+    switch (_type) {
+      case MediaType.pdf:
+        await _pdf.goToPage(pageNumber: hit.page);
+        _highlight(hit.highlightText);
+      case MediaType.video:
+        _seekVideo(hit.page);
+        _focusUnit(hit.page);
+      case MediaType.image:
+        break; // Tek birim var, gidilecek bir yer yok.
+      case MediaType.docx:
+      case MediaType.json:
+        _focusUnit(hit.page);
+    }
+  }
+
+  /// Videoyu verilen saniyeye alir ve oynatir.
+  void _seekVideo(int seconds) {
+    final video = _video;
+    if (video == null || !video.value.isInitialized) return;
+    video.seekTo(Duration(seconds: seconds < 0 ? 0 : seconds));
+    video.play();
+  }
+
+  /// Metin birimini one cikarir ve gorus alanina kaydirir.
+  void _focusUnit(int unitNumber) {
+    setState(() => _activeUnit = unitNumber);
+    final key = _unitKeys[unitNumber];
+    final ctx = key?.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      duration: const Duration(milliseconds: 300),
+      alignment: 0.1,
+    );
   }
 
   Future<void> _openOtherDocument(SearchHit hit) async {
@@ -248,13 +351,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
           child: Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
-              _pageCount == 0 ? '' : 'Sayfa $_page / $_pageCount',
+              _subtitle(),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         ),
         actions: [
-          if (_assistantEnabled)
+          // "Bu sayfa hakkinda sor" PDF'in sayfa metnine dayaniyor;
+          // diger turlerde karsiligi yok.
+          if (_assistantEnabled && _isPdf)
             IconButton(
               onPressed: _askAboutPage,
               icon: const Icon(Icons.auto_awesome_outlined),
@@ -264,10 +369,173 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ),
       body: Stack(
         children: [
-          Positioned.fill(child: _buildPdf()),
+          Positioned.fill(child: _buildBody()),
           _buildSearchSheet(),
         ],
       ),
+    );
+  }
+
+  String _subtitle() {
+    switch (_type) {
+      case MediaType.pdf:
+        return _pageCount == 0 ? '' : 'Sayfa $_page / $_pageCount';
+      case MediaType.image:
+        return 'Görsel';
+      case MediaType.video:
+      case MediaType.docx:
+      case MediaType.json:
+        if (_units.isEmpty) return _type.label;
+        return '${_type.label} · ${_units.length} ${_type.unitName}';
+    }
+  }
+
+  /// Belgenin turune gore govdeyi secer.
+  Widget _buildBody() {
+    switch (_type) {
+      case MediaType.pdf:
+        return _buildPdf();
+      case MediaType.image:
+        return _buildImage();
+      case MediaType.video:
+        return _buildVideo();
+      case MediaType.docx:
+      case MediaType.json:
+        return _buildUnits();
+    }
+  }
+
+  Widget _buildImage() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 320),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: InteractiveViewer(
+            maxScale: 5,
+            child: Image.network(
+              _api.documentFileUri(widget.document.id).toString(),
+              errorBuilder: (_, __, ___) => const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('Görsel yüklenemedi.'),
+              ),
+            ),
+          ),
+        ),
+        // Gorselin aranabilir metni: kullanici neyin indekslendigini gormeli.
+        if (_units.isNotEmpty && _units.first.text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Aranabilir metin',
+                        style: Theme.of(context).textTheme.labelMedium),
+                    const SizedBox(height: 6),
+                    Text(_units.first.text),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVideo() {
+    final video = _video;
+    return Column(
+      children: [
+        if (video != null && video.value.isInitialized)
+          AspectRatio(
+            aspectRatio: video.value.aspectRatio,
+            child: Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                VideoPlayer(video),
+                VideoProgressIndicator(video, allowScrubbing: true),
+                Positioned(
+                  bottom: 8,
+                  child: IconButton.filledTonal(
+                    onPressed: () => setState(() {
+                      video.value.isPlaying ? video.pause() : video.play();
+                    }),
+                    icon: Icon(
+                        video.value.isPlaying ? Icons.pause : Icons.play_arrow),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          const AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        // Dokum: bir bolume dokununca videonun o anina atlanir.
+        Expanded(child: _buildUnits(onTapUnit: _seekVideo)),
+      ],
+    );
+  }
+
+  /// Metin birimlerini listeler (Word blogu, JSON kaydi, video dokumu).
+  Widget _buildUnits({void Function(int seconds)? onTapUnit}) {
+    if (_unitsLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_unitsError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Belge okunamadı: $_unitsError',
+              textAlign: TextAlign.center),
+        ),
+      );
+    }
+    if (_units.isEmpty) {
+      return const Center(child: Text('Bu belgeden metin çıkarılamadı.'));
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    return ListView.builder(
+      controller: _unitScroll,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 320),
+      itemCount: _units.length,
+      itemBuilder: (context, i) {
+        final unit = _units[i];
+        final key = _unitKeys.putIfAbsent(unit.number, GlobalKey.new);
+        final active = unit.number == _activeUnit;
+        return Card(
+          key: key,
+          margin: const EdgeInsets.only(bottom: 8),
+          color: active ? scheme.primaryContainer : null,
+          child: InkWell(
+            onTap: onTapUnit == null ? null : () => onTapUnit(unit.number),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    unit.locator,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(unit.text),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -536,7 +804,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         ),
                       ),
                     ),
-                  Text('Sayfa ${hit.page}',
+                  // "Sayfa 2" bir Word belgesinde yanlis olurdu; etiketi
+                  // sunucu belgenin turune gore uretiyor.
+                  Text(hit.locatorLabel,
                       style: const TextStyle(fontSize: 12)),
                   const Spacer(),
                   Text(

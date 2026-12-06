@@ -68,7 +68,7 @@ class _PdfSearchAppState extends State<PdfSearchApp> {
       backendUrl: _backendUrl,
       onBackendUrlChanged: _changeBackendUrl,
       child: MaterialApp(
-        title: 'PDF Anlamsal Arama',
+        title: 'Anlamsal Arama',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(useMaterial3: true, colorSchemeSeed: seed),
         darkTheme: ThemeData(

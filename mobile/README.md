@@ -1,14 +1,34 @@
-# PDF Semantic Search — Android (Flutter)
+# Semantic Search — Android (Flutter)
 
 Ana projenin backend'ini kullanan **native bir Flutter uygulamasi**. Web
 arayuzunun (`ui.html`) yaptigi her seyi telefonda yapar: belge listeleme ve
-etiketleme, PDF yukleme, anlamsal arama, arama sonucuna dokununca PDF'in o
-sayfasina gidip eslesen cumleyi vurgulama, cevap modu ve sayfa hakkinda
-yapay zekaya soru sorma.
+etiketleme, dosya yukleme, anlamsal arama, arama sonucuna dokununca ilgili
+yere gitme, cevap modu, sohbet ve sayfa hakkinda yapay zekaya soru sorma.
 
 WebView degil: PDF `pdfrx` (pdfium) ile dogrudan render edilir, arayuz
 Material 3 widget'laridir. Uygulama backend ile yalnizca HTTP/JSON uzerinden
 konusur, yani sunucu tarafinda mobile ozel bir kod yoktur.
+
+## Desteklenen dosya turleri
+
+Goruntuleyici belgenin turune gore dallanir:
+
+| Tur | Nasil gosterilir | Sonuca dokununca |
+|---|---|---|
+| **PDF** | pdfrx (pdfium) | Sayfaya gider, cumleyi vurgular |
+| **Word / JSON** | Sunucudan gelen metin birimleri listesi | Ilgili blok one cikar |
+| **Fotograf** | `InteractiveViewer` (yakinlastirilabilir) + aranabilir metni | Tek birim var, gidilecek yer yok |
+| **Video** | `video_player` + zaman damgali dokum | Videonun o anina atlar |
+
+Birim etiketi ("Sayfa 4", "Blok 2", "02:15") sunucuda uretilir; uygulama
+hesaplamaz, yoksa ayni mantik web ve mobilde iki kez yazilmis olurdu. Ayni
+sekilde yuklenebilir uzantilar da sunucudan (`/supported-types`) gelir:
+uygulama kendi listesini tutsaydi sunucuya yeni bir bicim eklendiginde
+telefon guncellenene kadar o bicim yuklenemezdi.
+
+Sunucudan gelen `page` alani her turde **birim numarasidir**: PDF'te sayfa,
+Word'de blok, videoda baslangic saniyesi. Bu yuzden "sonuca git" tek bir
+alanla butun turlerde calisir.
 
 ## Hizli baslangic (emulator)
 
@@ -65,11 +85,12 @@ lib/
 │   └── models.dart               # Document, SearchHit, AnswerResult, TagSummary...
 ├── screens/
 │   ├── documents_screen.dart     # Role gore grupli liste, etiket suzgeci, yukleme
-│   └── viewer_screen.dart        # PDF goruntuleyici + arama paneli
+│   ├── chat_screen.dart          # Aramayi kendisi yapan asistanla sohbet
+│   └── viewer_screen.dart        # Tur bazli goruntuleyici + arama paneli
 └── widgets/
     ├── upload_sheet.dart         # Rol, baslik, kunye ve etiket girisi
     ├── tag_editor_dialog.dart    # Etiket duzenleme
-    ├── answer_view.dart          # Cevap metni + tiklanabilir [1] kaynak rozetleri
+    ├── answer_view.dart          # Cevap karti + AnswerBody (sohbet de kullanir)
     └── ask_sheet.dart            # Acik sayfa hakkinda soru sor
 ```
 
@@ -80,7 +101,7 @@ goremez ve coker; `test/app_scope_test.dart` bu durumu test eder.
 ## Testler
 
 ```bash
-flutter test      # 33 test
+flutter test      # 44 test
 dart analyze      # uyari birikmesin diye temiz tutuluyor
 ```
 
@@ -94,5 +115,12 @@ gerek kalmaz. Ayni testler GitHub Actions'taki `mobil` isinde kosar.
   yeterli olur, ancak denenmedi.
 - Backend HTTP konusur, bu yuzden manifest'te `usesCleartextTraffic="true"`
   var. Sunucu bir gun HTTPS'e gecerse bu satir kaldirilmalidir.
-- Cevap modu ve "yapay zekaya sor" yalnizca sunucuda `GEMINI_API_KEY`
-  tanimliysa gorunur; tanimli degilse uygulama ilgili dugmeleri gizler.
+- Cevap modu, sohbet ve "yapay zekaya sor" yalnizca sunucuda
+  `GEMINI_API_KEY` tanimliysa gorunur; tanimli degilse uygulama ilgili
+  dugmeleri gizler. Video indeksleme de ayni anahtara bagli.
+- Word, JSON ve video icin belgenin **bicimli** hali degil, cikarilan metin
+  gosterilir: tablolar " | " ile ayrilmis satirlara, JSON ise
+  `anahtar: deger` satirlarina doner. Amac okuma degil, arananin nerede
+  gectigini gostermek.
+- Videoda dokum bolum bolum listelenir; alt yazi olarak video uzerine
+  bindirilmez.

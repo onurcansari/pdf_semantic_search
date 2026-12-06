@@ -4,6 +4,7 @@ import 'package:pdf_semantic_search_mobile/api/models.dart';
 /// Modeller sunucunun JSON'unu okurken savunmaci davranmali: eski bir sunucu
 /// surumu bir alani gondermiyorsa uygulama cokmek yerine varsayilana dusmeli.
 void main() {
+  mediaTypeTestleri();
   group('Document', () {
     test('tam JSON okunur', () {
       final doc = Document.fromJson({
@@ -139,6 +140,120 @@ void main() {
       expect(stats.standardCount, 2);
       expect(stats.reportCount, 5);
       expect(stats.indexedChunkCount, 1340);
+    });
+  });
+}
+
+void mediaTypeTestleri() {
+  group('MediaType', () {
+    test('sunucu degerlerinden okunur', () {
+      expect(MediaType.fromValue('DOCX'), MediaType.docx);
+      expect(MediaType.fromValue('VIDEO'), MediaType.video);
+    });
+
+    test('bilinmeyen deger PDF sayilir', () {
+      // Tur alanindan once yuklenmis belgelerin hepsi PDF'ti.
+      expect(MediaType.fromValue(null), MediaType.pdf);
+      expect(MediaType.fromValue('BILINMEYEN'), MediaType.pdf);
+    });
+
+    test('her turun birim adi var', () {
+      for (final t in MediaType.values) {
+        expect(t.unitName, isNotEmpty);
+        expect(t.label, isNotEmpty);
+      }
+    });
+  });
+
+  group('DocumentUnit', () {
+    test('json okunur', () {
+      final u = DocumentUnit.fromJson(
+        {'number': 45, 'locator': '00:45', 'text': 'Korozyon görülüyor.'},
+      );
+      expect(u.number, 45);
+      expect(u.locator, '00:45');
+    });
+
+    test('eksik alanlar varsayilana duser', () {
+      final u = DocumentUnit.fromJson(const {});
+      expect(u.number, 0);
+      expect(u.text, '');
+    });
+  });
+
+  group('SearchHit coklu bicim', () {
+    test('locator ve media_type okunur', () {
+      final hit = SearchHit.fromJson({
+        'chunk_id': 'c1',
+        'document_id': 2,
+        'page': 135,
+        'locator': '02:15',
+        'media_type': 'VIDEO',
+        'similarity': 0.8,
+        'text': 'metin',
+      });
+      expect(hit.locator, '02:15');
+      expect(hit.mediaType, MediaType.video);
+      // Videoda page saniyedir; goruntuleyici bu degere atlar.
+      expect(hit.page, 135);
+    });
+
+    test('eski sunucu bu alanlari gondermese de cokmez', () {
+      final hit = SearchHit.fromJson({'chunk_id': 'c', 'document_id': 1});
+      expect(hit.locator, '');
+      expect(hit.mediaType, MediaType.pdf);
+    });
+
+    test('etiket sunucudan gelir, yoksa sayfaya duser', () {
+      // Sonuc kartinda "Sayfa 2" yazmasi bir Word belgesinde yanlis olurdu.
+      final video = SearchHit.fromJson(
+        {'chunk_id': 'c', 'document_id': 1, 'page': 135, 'locator': '02:15'},
+      );
+      expect(video.locatorLabel, '02:15');
+
+      final eski = SearchHit.fromJson(
+        {'chunk_id': 'c', 'document_id': 1, 'page': 4},
+      );
+      expect(eski.locatorLabel, 'Sayfa 4');
+    });
+  });
+
+  group('ChatResult', () {
+    test('cevap, kaynaklar ve arac cagrilari okunur', () {
+      final r = ChatResult.fromJson({
+        'reply': 'Eşik 4.5 g RMS [1].',
+        'sources': [
+          {'chunk_id': 'c1', 'document_id': 1, 'page': 3, 'text': 'x'}
+        ],
+        'tool_calls': [
+          {
+            'name': 'belge_ara',
+            'args': {'sorgu': 'titreşim eşiği'}
+          }
+        ],
+      });
+      expect(r.reply, contains('4.5'));
+      expect(r.sources, hasLength(1));
+      expect(r.toolCalls.first.summary, 'belge_ara("titreşim eşiği")');
+    });
+
+    test('bos cevap cokmez', () {
+      final r = ChatResult.fromJson(const {});
+      expect(r.reply, '');
+      expect(r.sources, isEmpty);
+    });
+
+    test('argumansiz arac cagrisi okunur', () {
+      final t =
+          ChatToolCall.fromJson({'name': 'belgeleri_listele', 'args': {}});
+      expect(t.summary, 'belgeleri_listele()');
+    });
+  });
+
+  group('ChatMessage', () {
+    test('sunucuya yalnizca rol ve icerik gonderilir', () {
+      const m = ChatMessage(role: 'user', content: 'soru');
+      expect(m.toJson(), {'role': 'user', 'content': 'soru'});
     });
   });
 }

@@ -58,7 +58,7 @@ class AnswerView extends StatelessWidget {
             Text(answer.message,
                 style: const TextStyle(fontSize: 13, height: 1.4))
           else ...[
-            _AnswerBody(
+            AnswerBody(
               text: answer.answer,
               sourceCount: answer.sources.length,
               onCitationTap: onCitationTap,
@@ -79,11 +79,15 @@ class AnswerView extends StatelessWidget {
 
 /// Cevabin govdesi: paragraflar, "- " maddeleri, **kalin** yazi ve [n] kaynaklari.
 ///
+/// Hem cevap modu hem sohbet bu govdeyi kullanir: ikisinde de model ayni
+/// bicimde yaziyor ve [n] atiflari ayni sekilde kaynaga baglaniyor.
+///
 /// Tam bir Markdown ayristiricisi degil; modelin sistem talimatinda yalnizca
 /// bu uc bicim isteniyor, bu yuzden bir bagimlilik eklemek yerine kucuk bir
 /// ayristirici yeterli. Model baska bir bicim gonderse metin olarak gorunur.
-class _AnswerBody extends StatelessWidget {
-  const _AnswerBody({
+class AnswerBody extends StatelessWidget {
+  const AnswerBody({
+    super.key,
     required this.text,
     required this.sourceCount,
     required this.onCitationTap,

@@ -25,9 +25,61 @@ enum DocumentRole {
   }
 }
 
+/// Belgenin dosya turu. Hangi goruntuleyicinin acilacagini bu belirler.
+///
+/// Birim adlandirmasi sunucuda yapiliyor (arama sonuclarindaki `locator`);
+/// burada yalnizca listede gosterilen kisa ad ve rozet rengi var.
+enum MediaType {
+  pdf('PDF', 'PDF', 'sayfa'),
+  docx('DOCX', 'Word', 'bölüm'),
+  json('JSON', 'JSON', 'kayıt'),
+  image('IMAGE', 'Görsel', 'görsel'),
+  video('VIDEO', 'Video', 'bölüm');
+
+  const MediaType(this.value, this.label, this.unitName);
+
+  final String value;
+  final String label;
+  final String unitName;
+
+  static MediaType fromValue(String? raw) {
+    return MediaType.values.firstWhere(
+      (t) => t.value == raw,
+      // Tur alanindan once yuklenmis belgelerin hepsi PDF'ti.
+      orElse: () => MediaType.pdf,
+    );
+  }
+}
+
+/// Belgeden cikarilmis tek bir metin birimi (Word blogu, JSON kaydi,
+/// video dokumunun bir parcasi).
+class DocumentUnit {
+  const DocumentUnit({
+    required this.number,
+    required this.locator,
+    required this.text,
+  });
+
+  /// Birim numarasi. Videoda bu deger baslangic saniyesidir.
+  final int number;
+
+  /// Kullaniciya gosterilecek ad: "Blok 2", "Kayit 7", "02:15".
+  final String locator;
+  final String text;
+
+  factory DocumentUnit.fromJson(Map<String, dynamic> json) {
+    return DocumentUnit(
+      number: (json['number'] ?? 0) as int,
+      locator: (json['locator'] ?? '') as String,
+      text: (json['text'] ?? '') as String,
+    );
+  }
+}
+
 class Document {
   const Document({
     required this.id,
+    this.mediaType = MediaType.pdf,
     required this.title,
     required this.displayName,
     required this.role,
@@ -53,6 +105,7 @@ class Document {
   final String? standardCode;
   final String? standardVersion;
   final String? issuingBody;
+  final MediaType mediaType;
 
   bool get isReady => status == 'COMPLETED';
   bool get isStandard => role == DocumentRole.standard;
@@ -74,6 +127,7 @@ class Document {
       standardCode: json['standard_code'] as String?,
       standardVersion: json['standard_version'] as String?,
       issuingBody: json['issuing_body'] as String?,
+      mediaType: MediaType.fromValue(json['media_type'] as String?),
     );
   }
 }
@@ -89,6 +143,8 @@ class SearchHit {
     required this.similarity,
     required this.text,
     required this.highlight,
+    this.locator = '',
+    this.mediaType = MediaType.pdf,
     this.number,
   });
 
@@ -106,8 +162,22 @@ class SearchHit {
   /// Cevap modunda kaynak numarasi ([1], [2]); aramada null.
   final int? number;
 
+  /// Sonucun yerinin kullaniciya gosterilecek adi ("Sayfa 4", "02:15").
+  /// Sunucuda uretiliyor; istemci hesaplasaydi ayni mantik web ve mobilde
+  /// iki kez yazilmis olurdu.
+  final String locator;
+
+  /// Sonucun geldigi belgenin turu: "sonuca git" buna gore davranir.
+  final MediaType mediaType;
+
   /// Vurgulanacak metin: cumle yoksa parcanin kendisi.
   String get highlightText => highlight.isNotEmpty ? highlight : text;
+
+  /// Sonucun yeri icin gosterilecek etiket.
+  ///
+  /// Sunucu `locator` gonderiyorsa o kullanilir ("Blok 2", "02:15").
+  /// Eski bir sunucu gondermiyorsa PDF varsayimiyla "Sayfa N"e dusulur.
+  String get locatorLabel => locator.isNotEmpty ? locator : 'Sayfa $page';
 
   int get similarityPercent => (similarity * 100).round();
 
@@ -121,6 +191,8 @@ class SearchHit {
       similarity: ((json['similarity'] ?? 0) as num).toDouble(),
       text: (json['text'] ?? '') as String,
       highlight: (json['highlight'] ?? '') as String,
+      locator: (json['locator'] ?? '') as String,
+      mediaType: MediaType.fromValue(json['media_type'] as String?),
       number: json['number'] as int?,
     );
   }
@@ -200,4 +272,82 @@ enum SearchScope {
   const SearchScope(this.label);
 
   final String label;
+}
+
+/// Sohbetteki tek bir mesaj.
+///
+/// `role` sunucunun beklediği değerleri alır: "user" ya da "assistant".
+/// Geçmiş sunucuda tutulmaz, her istekte gönderilir.
+class ChatMessage {
+  const ChatMessage({
+    required this.role,
+    required this.content,
+    this.sources = const [],
+    this.toolCalls = const [],
+    this.isError = false,
+    this.isPending = false,
+  });
+
+  final String role;
+  final String content;
+
+  /// Cevaptaki [1], [2] numaralarıyla aynı sırada.
+  final List<SearchHit> sources;
+
+  /// Modelin çağırdığı araçlar; arayüzde "ne yaptı" satırı için.
+  final List<ChatToolCall> toolCalls;
+
+  final bool isError;
+  final bool isPending;
+
+  bool get isUser => role == 'user';
+
+  Map<String, dynamic> toJson() => {'role': role, 'content': content};
+}
+
+/// Modelin çağırdığı bir araç ve argümanları.
+class ChatToolCall {
+  const ChatToolCall({required this.name, required this.args});
+
+  final String name;
+  final Map<String, dynamic> args;
+
+  /// Arayüzde gösterilen kısa özet: `belge_ara("titreşim eşiği")`.
+  String get summary {
+    final sorgu = args['sorgu'];
+    return sorgu == null ? '$name()' : '$name("$sorgu")';
+  }
+
+  factory ChatToolCall.fromJson(Map<String, dynamic> json) {
+    return ChatToolCall(
+      name: (json['name'] ?? '') as String,
+      args: ((json['args'] ?? const <String, dynamic>{}) as Map)
+          .map((k, v) => MapEntry(k.toString(), v)),
+    );
+  }
+}
+
+/// Bir sohbet turunun sunucudan dönen sonucu.
+class ChatResult {
+  const ChatResult({
+    required this.reply,
+    this.sources = const [],
+    this.toolCalls = const [],
+  });
+
+  final String reply;
+  final List<SearchHit> sources;
+  final List<ChatToolCall> toolCalls;
+
+  factory ChatResult.fromJson(Map<String, dynamic> json) {
+    return ChatResult(
+      reply: (json['reply'] ?? '') as String,
+      sources: ((json['sources'] ?? const <dynamic>[]) as List<dynamic>)
+          .map((s) => SearchHit.fromJson(s as Map<String, dynamic>))
+          .toList(growable: false),
+      toolCalls: ((json['tool_calls'] ?? const <dynamic>[]) as List<dynamic>)
+          .map((t) => ChatToolCall.fromJson(t as Map<String, dynamic>))
+          .toList(growable: false),
+    );
+  }
 }

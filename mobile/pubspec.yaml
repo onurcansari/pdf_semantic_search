@@ -17,6 +17,8 @@ dependencies:
   file_picker: ^13.4.1
   # PDF goruntuleme (pdfium tabanli, metin arama ve vurgulama destekli)
   pdfrx: ^3.0.0
+  # Video goruntuleyici icin; arama sonucuna tiklayinca o ana atlanir.
+  video_player: ^2.9.2
 
 dev_dependencies:
   flutter_test:

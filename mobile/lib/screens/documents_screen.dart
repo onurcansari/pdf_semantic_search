@@ -7,6 +7,7 @@ import '../app_scope.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/upload_sheet.dart';
 import 'settings_screen.dart';
+import 'chat_screen.dart';
 import 'viewer_screen.dart';
 
 /// Ana ekran: yuklenen belgeler, etiket suzgeci, yukleme ve belge islemleri.
@@ -22,6 +23,9 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   List<TagSummary> _tags = const [];
   CorpusStats? _stats;
   String _tagFilter = '';
+  // Sunucunun kabul ettigi uzantilar; dosya secicisini bu kisitlar.
+  List<String> _supportedExtensions = const [];
+  bool _assistantEnabled = false;
   bool _loading = true;
   String? _error;
   // Yukleme/yeniden indeksleme surerken gosterilen aciklama.
@@ -47,11 +51,15 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       );
       final tags = await _api.listTags();
       final stats = await _api.getStats();
+      final extensions = await _api.supportedExtensions();
+      final assistant = await _api.assistantEnabled();
       if (!mounted) return;
       setState(() {
         _documents = documents;
         _tags = tags;
         _stats = stats;
+        _supportedExtensions = extensions;
+        _assistantEnabled = assistant;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -88,11 +96,19 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   }
 
   Future<void> _pickAndUpload() async {
+    // Izinli uzantilar sunucudan geliyor; uygulama kendi listesini tutsaydi
+    // sunucuya yeni bir bicim eklendiginde telefon guncellenene kadar o
+    // bicim yuklenemezdi. Liste alinamazsa secici kisitlanmaz ve dogrulama
+    // sunucuya birakilir.
+    final uzantilar = _supportedExtensions
+        .map((e) => e.startsWith('.') ? e.substring(1) : e)
+        .toList(growable: false);
+
     // file_picker 13'te pickFiles statik ve dogrudan secilen dosyalarin
     // listesini donduruyor (eski surumlerdeki FilePickerResult kaldirildi).
     final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf'],
+      type: uzantilar.isEmpty ? FileType.any : FileType.custom,
+      allowedExtensions: uzantilar.isEmpty ? null : uzantilar,
     );
     if (picked.isEmpty) return;
     final file = picked.first;
@@ -230,7 +246,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     final stats = _stats;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PDF Anlamsal Arama'),
+        title: const Text('Anlamsal Arama'),
         bottom: stats == null
             ? null
             : PreferredSize(
@@ -245,6 +261,16 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                 ),
               ),
         actions: [
+          // Sohbet yalnizca yapay zeka aciksa anlamli; anahtar yoksa
+          // sunucu zaten 503 donecekti.
+          if (_assistantEnabled)
+            IconButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ChatScreen()),
+              ),
+              icon: const Icon(Icons.forum_outlined),
+              tooltip: 'Belgelerle sohbet et',
+            ),
           IconButton(
             onPressed: _loading ? null : _reload,
             icon: const Icon(Icons.refresh),
@@ -271,7 +297,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busyMessage == null ? _pickAndUpload : null,
         icon: const Icon(Icons.upload_file),
-        label: const Text('PDF yükle'),
+        label: const Text('Dosya yükle'),
       ),
     );
   }
@@ -373,13 +399,37 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     );
   }
 
+  /// Belge turune gore ikon. Listeye bakan kullanici neyin video, neyin
+  /// Word oldugunu ayirt edebilmeli.
+  IconData _typeIcon(Document document) {
+    switch (document.mediaType) {
+      case MediaType.image:
+        return Icons.image_outlined;
+      case MediaType.video:
+        return Icons.movie_outlined;
+      case MediaType.docx:
+        return Icons.article_outlined;
+      case MediaType.json:
+        return Icons.data_object;
+      case MediaType.pdf:
+        return document.isStandard
+            ? Icons.menu_book_outlined
+            : Icons.picture_as_pdf_outlined;
+    }
+  }
+
+  /// "4 sayfa" demek bir Word dosyasinda yanlis olurdu: Word'de sayfa
+  /// yoktur, blok vardir.
+  String _unitSummary(Document document) {
+    if (document.mediaType == MediaType.image) return 'görsel';
+    return '${document.totalPages} ${document.mediaType.unitName}';
+  }
+
   Widget _buildDocumentTile(Document document) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
       leading: Icon(
-        document.isStandard
-            ? Icons.menu_book_outlined
-            : Icons.description_outlined,
+        _typeIcon(document),
         color: document.isStandard ? scheme.tertiary : scheme.primary,
       ),
       title: Text(document.displayName),
@@ -387,7 +437,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${document.totalPages} sayfa · ${document.fileSizeKb.toStringAsFixed(0)} KB'
+            '${_unitSummary(document)} · ${document.fileSizeKb.toStringAsFixed(0)} KB'
             '${document.isReady ? '' : ' · ${document.status}'}',
           ),
           if (document.tags.isNotEmpty)
@@ -467,7 +517,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
             const SizedBox(height: 12),
             Text(
               _tagFilter.isEmpty
-                  ? 'Henüz doküman yok.\nAşağıdaki düğmeyle bir PDF yükle.'
+                  ? 'Henüz doküman yok.\nAşağıdaki düğmeyle bir dosya yükle.'
                   : '"$_tagFilter" etiketli doküman yok.',
               textAlign: TextAlign.center,
             ),

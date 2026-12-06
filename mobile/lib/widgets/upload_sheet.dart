@@ -94,7 +94,7 @@ class _UploadSheetState extends State<_UploadSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('PDF yükle', style: Theme.of(context).textTheme.titleMedium),
+            Text('Dosya yükle', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
               widget.fileName,

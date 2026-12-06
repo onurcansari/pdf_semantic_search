@@ -219,6 +219,47 @@ class ApiClient {
     return (data['answer'] ?? '') as String;
   }
 
+  /// Belgeden cikarilan metin birimlerini getirir.
+  ///
+  /// Word, JSON ve videoda gosterilecek bir "sayfa" yok; goruntuleyici
+  /// metni buradan alir. PDF ve gorsellerde cagrilmasi gerekmez.
+  Future<List<DocumentUnit>> listUnits(int documentId) async {
+    final data =
+        await _get('/api/documents/$documentId/units') as List<dynamic>;
+    return data
+        .map((u) => DocumentUnit.fromJson(u as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  /// Yuklenebilen dosya uzantilari.
+  ///
+  /// Uygulama kendi listesini tutsaydi, sunucuya yeni bir bicim eklendiginde
+  /// telefon guncellenene kadar o bicim yuklenemezdi. Eski bir sunucu bu
+  /// ucu tanimiyorsa bos liste doner ve dogrulama sunucuya birakilir.
+  Future<List<String>> supportedExtensions() async {
+    try {
+      final data =
+          await _get('/api/documents/supported-types') as Map<String, dynamic>;
+      return ((data['extensions'] ?? const <dynamic>[]) as List<dynamic>)
+          .map((e) => e.toString())
+          .toList(growable: false);
+    } on ApiException {
+      return const <String>[];
+    }
+  }
+
+  /// Sohbet: aramayi modelin kendisi yaptigi, cok turlu asistan.
+  ///
+  /// Gecmis her istekte gonderilir; sunucu sohbet durumu tutmaz.
+  Future<ChatResult> chat(List<ChatMessage> messages) async {
+    final data = await _post(
+      '/api/assistant/chat',
+      {'messages': messages.map((m) => m.toJson()).toList()},
+      timeout: answerTimeout,
+    );
+    return ChatResult.fromJson(data as Map<String, dynamic>);
+  }
+
   // ── Alt seviye ──────────────────────────────────────────────────────────
 
   Future<Object?> _get(String path, {Map<String, String>? query}) async {
