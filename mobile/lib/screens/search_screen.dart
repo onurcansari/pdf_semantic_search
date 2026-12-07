@@ -355,8 +355,44 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  /// Sonuclarin ustunde duran hata seridi.
+  Widget _buildErrorBanner(String mesaj) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline, size: 18, color: scheme.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              mesaj,
+              style: TextStyle(color: scheme.onErrorContainer, fontSize: 13),
+            ),
+          ),
+          IconButton(
+            onPressed: () => setState(() => _error = null),
+            icon: Icon(Icons.close, size: 18, color: scheme.onErrorContainer),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Kapat',
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody() {
-    if (_error != null) {
+    // Hata varken elde sonuc da varsa sonuclar durur, hata ustte serit
+    // olarak cikar. Onceden hata butun govdenin yerine geciyordu: cevap
+    // uretme basarisiz olunca (ornegin yapay zeka kotasi bitince) gecerli
+    // arama sonuclari da ekrandan siliniyordu.
+    if (_error != null && _hits.isEmpty) {
       return _buildMessage(Icons.error_outline, _error!);
     }
     if (!_searched) {
@@ -375,6 +411,7 @@ class _SearchScreenState extends State<SearchScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       children: [
+        if (_error != null) _buildErrorBanner(_error!),
         if (_answer != null) ...[
           AnswerView(
             answer: _answer!,

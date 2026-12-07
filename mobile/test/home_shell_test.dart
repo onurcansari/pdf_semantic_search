@@ -19,7 +19,7 @@ void main() {
   late List<String> istenenYollar;
   late List<Map<String, Object?>> gonderilenGovdeler;
 
-  ApiClient sahteIstemci() {
+  ApiClient sahteIstemci({bool cevapDusur = false}) {
     istenenYollar = [];
     gonderilenGovdeler = [];
     return ApiClient(
@@ -29,6 +29,13 @@ void main() {
         if (request.body.isNotEmpty) {
           gonderilenGovdeler.add(
             jsonDecode(request.body) as Map<String, Object?>,
+          );
+        }
+        if (cevapDusur && request.url.path.endsWith('/answer')) {
+          return http.Response(
+            jsonEncode({'detail': 'Gemini projesinin kredisi bitmiş.'}),
+            502,
+            headers: {'content-type': 'application/json'},
           );
         }
         Object govde;
@@ -54,7 +61,8 @@ void main() {
             'indexed_chunk_count': 0,
           };
         } else if (request.url.path.endsWith('/assistant/status')) {
-          govde = {'enabled': false};
+          // Cevap dugmesi yalnizca asistan acikken gorunur.
+          govde = {'enabled': cevapDusur};
         } else if (request.url.path.endsWith('/supported-types')) {
           govde = {
             'extensions': ['.pdf', '.docx', '.json', '.png', '.mp4'],
@@ -71,10 +79,10 @@ void main() {
     );
   }
 
-  Future<void> kabuguAc(WidgetTester tester) async {
+  Future<void> kabuguAc(WidgetTester tester, {bool cevapDusur = false}) async {
     await tester.pumpWidget(
       AppScope(
-        api: sahteIstemci(),
+        api: sahteIstemci(cevapDusur: cevapDusur),
         backendUrl: 'http://test:8000',
         onBackendUrlChanged: (_) async {},
         child: const MaterialApp(home: HomeShell()),
@@ -118,6 +126,27 @@ void main() {
     // Sonuc videodan geliyor: etiket "Sayfa 45" degil "00:45" olmali.
     expect(find.text('00:45'), findsOneWidget);
     expect(find.textContaining('Sayfa'), findsNothing);
+  });
+
+  testWidgets('cevap uretme dusunce arama sonuclari durur', (tester) async {
+    // Gecmis hata: hata mesaji butun govdenin yerine geciyordu. Yapay zeka
+    // kotasi bitince gecerli arama sonuclari da ekrandan siliniyordu;
+    // kullanici isteğe bagli bir ozellik yuzunden elindekini kaybediyordu.
+    await kabuguAc(tester, cevapDusur: true);
+
+    await tester.enterText(find.byType(TextField).first, 'korozyon');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('00:45'), findsOneWidget, reason: 'arama calismadi');
+
+    await tester.tap(find.text('Bunun yerine cevap üret'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Hata gorunur olmali ama sonuclar da yerinde kalmali.
+    expect(find.textContaining('kredisi'), findsOneWidget);
+    expect(find.text('00:45'), findsOneWidget, reason: 'sonuclar silindi');
   });
 
   testWidgets('suzgec secilmeden gonderilmez', (tester) async {
