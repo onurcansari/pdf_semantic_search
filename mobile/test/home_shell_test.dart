@@ -19,7 +19,10 @@ void main() {
   late List<String> istenenYollar;
   late List<Map<String, Object?>> gonderilenGovdeler;
 
-  ApiClient sahteIstemci({bool cevapDusur = false}) {
+  ApiClient sahteIstemci({
+    bool cevapDusur = false,
+    bool bozukArama = false,
+  }) {
     istenenYollar = [];
     gonderilenGovdeler = [];
     return ApiClient(
@@ -42,7 +45,8 @@ void main() {
         if (request.url.path.endsWith('/search')) {
           govde = [
             {
-              'chunk_id': 'belge7_parca1',
+              // Bozuk senaryoda chunk_id sayi geliyor: sunucuda metin.
+              'chunk_id': bozukArama ? 1 : 'belge7_parca1',
               'document_id': 7,
               'document_title': 'Saha Kaydi',
               'role': 'REPORT',
@@ -79,10 +83,14 @@ void main() {
     );
   }
 
-  Future<void> kabuguAc(WidgetTester tester, {bool cevapDusur = false}) async {
+  Future<void> kabuguAc(
+    WidgetTester tester, {
+    bool cevapDusur = false,
+    bool bozukArama = false,
+  }) async {
     await tester.pumpWidget(
       AppScope(
-        api: sahteIstemci(cevapDusur: cevapDusur),
+        api: sahteIstemci(cevapDusur: cevapDusur, bozukArama: bozukArama),
         backendUrl: 'http://test:8000',
         onBackendUrlChanged: (_) async {},
         child: const MaterialApp(home: HomeShell()),
@@ -147,6 +155,21 @@ void main() {
     // Hata gorunur olmali ama sonuclar da yerinde kalmali.
     expect(find.textContaining('kredisi'), findsOneWidget);
     expect(find.text('00:45'), findsOneWidget, reason: 'sonuclar silindi');
+  });
+
+  testWidgets('bozuk yanit sonsuz carka birakmaz', (tester) async {
+    // Gecmis hata: ekranlar yalnizca ApiException yakaliyordu. Sunucu bir
+    // alani beklenmedik tipte dondurunce TypeError firliyor, catch blogu
+    // atlaniyor ve yukleme gostergesi hic kapanmiyordu.
+    await kabuguAc(tester, bozukArama: true);
+
+    await tester.enterText(find.byType(TextField).first, 'korozyon');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.textContaining('beklenen biçimde değil'), findsOneWidget);
   });
 
   testWidgets('suzgec secilmeden gonderilmez', (tester) async {

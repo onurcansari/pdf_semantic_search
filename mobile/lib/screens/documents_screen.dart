@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../app_scope.dart';
+import '../widgets/media_palette.dart';
 import '../widgets/result_card.dart';
 import '../widgets/tag_editor_dialog.dart';
 import '../widgets/upload_sheet.dart';
@@ -59,10 +60,10 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
         _supportedExtensions = extensions;
         _loading = false;
       });
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.message;
+        _error = hataMesaji(e);
         _loading = false;
       });
     }
@@ -147,11 +148,11 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       await _reload();
       if (!mounted) return;
       await _openDocument(doc);
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _busyMessage = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
+        SnackBar(content: Text(hataMesaji(e))),
       );
     }
   }
@@ -197,10 +198,10 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       await _reload();
       if (!mounted) return;
       await _openDocument(document);
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _busyMessage = null);
-      _showMessage(e.message, error: true);
+      _showMessage(hataMesaji(e), error: true);
     }
   }
 
@@ -225,8 +226,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     try {
       await _api.setTags(document.id, tags);
       await _reload();
-    } on ApiException catch (e) {
-      _showMessage(e.message, error: true);
+    } catch (e) {
+      _showMessage(hataMesaji(e), error: true);
     }
   }
 
@@ -246,10 +247,10 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       setState(() => _busyMessage = null);
       _showMessage('Yeniden indeksleme tamamlandı.');
       await _reload();
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _busyMessage = null);
-      _showMessage(e.message, error: true);
+      _showMessage(hataMesaji(e), error: true);
     }
   }
 
@@ -266,8 +267,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       await _api.deleteDocument(document.id);
       _showMessage('Belge silindi.');
       await _reload();
-    } on ApiException catch (e) {
-      _showMessage(e.message, error: true);
+    } catch (e) {
+      _showMessage(hataMesaji(e), error: true);
     }
   }
 
@@ -471,23 +472,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
 
   /// Belge turune gore ikon. Listeye bakan kullanici neyin video, neyin
   /// Word oldugunu ayirt edebilmeli.
-  IconData _typeIcon(Document document) {
-    switch (document.mediaType) {
-      case MediaType.image:
-        return Icons.image_outlined;
-      case MediaType.video:
-        return Icons.movie_outlined;
-      case MediaType.docx:
-        return Icons.article_outlined;
-      case MediaType.json:
-        return Icons.data_object;
-      case MediaType.pdf:
-        return document.isStandard
-            ? Icons.menu_book_outlined
-            : Icons.picture_as_pdf_outlined;
-    }
-  }
-
   /// "4 sayfa" demek bir Word dosyasinda yanlis olurdu: Word'de sayfa
   /// yoktur, blok vardir.
   String _unitSummary(Document document) {
@@ -523,23 +507,10 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
             children: [
               // Tur rozeti: listeye bakan kullanici neyin video, neyin
               // Word oldugunu bir bakista ayirt edebilmeli.
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: document.isStandard
-                      ? scheme.tertiaryContainer
-                      : scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  _typeIcon(document),
-                  size: 20,
-                  color: document.isStandard
-                      ? scheme.onTertiaryContainer
-                      : scheme.onPrimaryContainer,
-                ),
-              ),
+              // Rozet rolu degil turu gosteriyor: rol zaten listenin
+              // "Standartlar" / "Raporlar" basliklarindan belli, tur ise
+              // baska hicbir yerde gorunmuyordu.
+              MediaBadge(type: document.mediaType),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

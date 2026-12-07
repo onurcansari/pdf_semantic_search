@@ -63,12 +63,12 @@ class _ChatScreenState extends State<ChatScreen> {
           toolCalls: sonuc.toolCalls,
         ));
       });
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _messages.add(ChatMessage(
           role: 'assistant',
-          content: e.message,
+          content: hataMesaji(e),
           isError: true,
         ));
       });
@@ -99,10 +99,10 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (_) => ViewerScreen(document: document, initialHit: hit),
         ),
       );
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Belge açılamadı: ${e.message}')),
+        SnackBar(content: Text('Belge açılamadı: ${hataMesaji(e)}')),
       );
     }
   }

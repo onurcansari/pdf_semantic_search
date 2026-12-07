@@ -94,12 +94,12 @@ class _SearchScreenState extends State<SearchScreen> {
         _searching = false;
         _remember(soru);
       });
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _searching = false;
         _hits = const [];
-        _error = e.message;
+        _error = hataMesaji(e);
       });
     }
   }
@@ -129,11 +129,11 @@ class _SearchScreenState extends State<SearchScreen> {
         _answering = false;
         _remember(soru);
       });
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _answering = false;
-        _error = e.message;
+        _error = hataMesaji(e);
       });
     }
   }
@@ -147,10 +147,10 @@ class _SearchScreenState extends State<SearchScreen> {
           builder: (_) => ViewerScreen(document: document, initialHit: hit),
         ),
       );
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Belge açılamadı: ${e.message}')),
+        SnackBar(content: Text('Belge açılamadı: ${hataMesaji(e)}')),
       );
     }
   }

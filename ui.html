@@ -440,6 +440,39 @@
   .media-view img, .media-view video { max-width: 100%; max-height: 72vh; border-radius: 8px; }
   /* Gomulu YouTube oynaticisi: 16:9 oraninda, panelin genisligine uyar. */
   .link-row { margin-top: 8px; }
+
+  /* Dosya turu renkleri. Mobildeki media_palette.dart ile ayni uc grup
+     ve ayni tonlar: iki istemci ayni dili konussun.
+     Bes ayri ton olcumu gecmedi (renk korlugu ve normal gorus ayrim
+     esikleri), uc grup gecti. Grup icindeki ayrimi simge tasiyor. */
+  :root {
+    --tur-belge: #257de0;
+    --tur-veri:  #f2a600;
+    --tur-medya: #00b894;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      /* Karanlik: ayni tonlarin koyu yuzey icin yeniden basamaklanmisi,
+         otomatik cevirme olcumu gecmiyordu. */
+      --tur-belge: #338ced;
+      --tur-veri:  #d28e05;
+      --tur-medya: #00a888;
+    }
+  }
+  .tur {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px; height: 20px;
+    margin-right: 5px;
+    border-radius: 6px;
+    font-size: 11px;
+    /* Renk simgede; etiket metin murekkebinde kaliyor. */
+    background: color-mix(in srgb, var(--tur-renk, var(--tur-belge)) 15%, transparent);
+  }
+  .tur-BELGE { --tur-renk: var(--tur-belge); }
+  .tur-VERI  { --tur-renk: var(--tur-veri); }
+  .tur-MEDYA { --tur-renk: var(--tur-medya); }
   .filter-row select { flex: 1; }
   .result-head .tur { opacity: .85; }
   .embed-exit { align-self: flex-end; font-size: 12px; color: var(--accent, #4a5ea8); }
@@ -1659,6 +1692,15 @@ function turSimgesi(tur) {
   return TUR_SIMGESI[tur] || TUR_SIMGESI.PDF;
 }
 
+// Renk gruplari: PDF/Word belge, JSON veri, fotograf/video medya.
+const TUR_GRUBU = {
+  PDF: "BELGE", DOCX: "BELGE", JSON: "VERI", IMAGE: "MEDYA", VIDEO: "MEDYA",
+};
+
+function turGrubu(tur) {
+  return TUR_GRUBU[tur] || "BELGE";
+}
+
 function renderResultList() {
   el.resultList.innerHTML = "";
   if (state.results.length === 0) {
@@ -1693,7 +1735,7 @@ function renderResultList() {
     const yer = r.locator || ("Sayfa " + r.page);
     li.innerHTML = `
       <div class="result-head">
-        <span>${number}<span class="tur">${turSimgesi(r.media_type)}</span> ${escapeHtml(yer)}</span>
+        <span>${number}<span class="tur tur-${turGrubu(r.media_type)}">${turSimgesi(r.media_type)}</span> ${escapeHtml(yer)}</span>
         <span class="sim">%${Math.round(r.similarity * 100)}</span>
       </div>
       ${sourceLine}

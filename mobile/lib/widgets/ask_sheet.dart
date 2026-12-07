@@ -74,10 +74,10 @@ class _AskSheetState extends State<_AskSheet> {
         _answer = answer;
         _asking = false;
       });
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.message;
+        _error = hataMesaji(e);
         _asking = false;
       });
     }

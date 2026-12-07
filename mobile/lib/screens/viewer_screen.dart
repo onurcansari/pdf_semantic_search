@@ -119,11 +119,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
         WidgetsBinding.instance
             .addPostFrameCallback((_) => _focusUnit(hit.page));
       }
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _unitsLoading = false;
-        _unitsError = e.message;
+        _unitsError = hataMesaji(e);
       });
     }
   }
@@ -220,11 +220,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
         await _goToHit(0);
       }
       _expandSheet();
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _searching = false;
-        _searchError = e.message;
+        _searchError = hataMesaji(e);
       });
     }
   }
@@ -253,11 +253,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       });
       _expandSheet();
       if (result.sources.isNotEmpty) await _goToHit(0);
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _answering = false;
-        _searchError = e.message;
+        _searchError = hataMesaji(e);
       });
     }
   }
@@ -382,10 +382,10 @@ iframe{border:0;width:100%;height:100%}</style></head>
           builder: (_) => ViewerScreen(document: document, initialHit: hit),
         ),
       );
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Doküman açılamadı: ${e.message}')),
+        SnackBar(content: Text('Doküman açılamadı: ${hataMesaji(e)}')),
       );
     }
   }

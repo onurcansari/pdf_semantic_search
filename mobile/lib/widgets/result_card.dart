@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import 'media_palette.dart';
 
 /// Tek bir arama sonucu.
 ///
@@ -53,12 +54,13 @@ class ResultCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                   ],
-                  Icon(_icon(hit.mediaType), size: 15, color: scheme.primary),
-                  const SizedBox(width: 5),
+                  MediaBadge(type: hit.mediaType, size: 22),
+                  const SizedBox(width: 7),
+                  // Rengi simge tasiyor; etiket metin murekkebinde kaliyor
+                  // ki okunurluk turden ture degismesin.
                   Text(
                     hit.locatorLabel,
                     style: metinler.labelMedium?.copyWith(
-                      color: scheme.primary,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -95,21 +97,6 @@ class ResultCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  static IconData _icon(MediaType t) {
-    switch (t) {
-      case MediaType.pdf:
-        return Icons.picture_as_pdf_outlined;
-      case MediaType.docx:
-        return Icons.article_outlined;
-      case MediaType.json:
-        return Icons.data_object;
-      case MediaType.image:
-        return Icons.image_outlined;
-      case MediaType.video:
-        return Icons.movie_outlined;
-    }
   }
 }
 

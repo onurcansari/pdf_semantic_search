@@ -7,6 +7,18 @@ import 'models.dart';
 
 /// Sunucu anlasilir bir hata mesaji dondurdugunde ya da baglanti kurulamadiginda
 /// atilir. `message` dogrudan kullaniciya gosterilebilir.
+/// Herhangi bir hatayi kullaniciya gosterilebilir metne cevirir.
+///
+/// Ekranlar eskiden yalnizca [ApiException] yakaliyordu. Baska bir hata
+/// (bir widget hatasi, beklenmedik bir null) catch blogunu atlayinca
+/// `setState` hic calismiyor ve yukleme gostergesi sonsuza kadar
+/// donuyordu. Artik ekranlar her hatayi yakaliyor; bu yardimci da
+/// kullaniciya ham bir Dart hatasi degil, anlasilir bir mesaj gosteriyor.
+String hataMesaji(Object hata) {
+  if (hata is ApiException) return hata.message;
+  return 'Beklenmeyen bir hata oluştu. Tekrar dene.';
+}
+
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
 
@@ -60,9 +72,9 @@ class ApiClient {
       if (tag != null && tag.isNotEmpty) 'tag': tag,
     };
     final data = await _get('/api/documents/', query: query);
-    return (data as List<dynamic>)
+    return _coz(() => (data as List<dynamic>)
         .map((d) => Document.fromJson(d as Map<String, dynamic>))
-        .toList();
+        .toList());
   }
 
   Future<Document> getDocument(int documentId) async {
@@ -79,9 +91,9 @@ class ApiClient {
 
   Future<List<TagSummary>> listTags() async {
     final data = await _get('/api/documents/tags');
-    return (data as List<dynamic>)
+    return _coz(() => (data as List<dynamic>)
         .map((t) => TagSummary.fromJson(t as Map<String, dynamic>))
-        .toList();
+        .toList());
   }
 
   Future<Document> uploadDocument({
@@ -119,7 +131,7 @@ class ApiClient {
   Future<Document> setTags(int documentId, List<String> tags) async {
     final data = await _post('/api/documents/$documentId/tags', {'tags': tags},
         method: 'PUT');
-    return Document.fromJson(data as Map<String, dynamic>);
+    return _coz(() => Document.fromJson(data as Map<String, dynamic>));
   }
 
   /// Belgeyi diskteki PDF'inden bastan okur. Parcalama kodu degistiginde kullanilir.
@@ -129,7 +141,7 @@ class ApiClient {
       null,
       timeout: uploadTimeout,
     );
-    return Document.fromJson(data as Map<String, dynamic>);
+    return _coz(() => Document.fromJson(data as Map<String, dynamic>));
   }
 
   Future<void> deleteDocument(int documentId) async {
@@ -168,9 +180,9 @@ class ApiClient {
         'top_k': topK,
       });
     }
-    return (data as List<dynamic>)
+    return _coz(() => (data as List<dynamic>)
         .map((h) => SearchHit.fromJson(h as Map<String, dynamic>))
-        .toList();
+        .toList());
   }
 
   // ── Yapay zeka ──────────────────────────────────────────────────────────
@@ -202,7 +214,7 @@ class ApiClient {
       },
       timeout: answerTimeout,
     );
-    return AnswerResult.fromJson(data as Map<String, dynamic>);
+    return _coz(() => AnswerResult.fromJson(data as Map<String, dynamic>));
   }
 
   /// Acik sayfa (ve varsa secilen kisim) hakkinda soru sorar.
@@ -230,11 +242,10 @@ class ApiClient {
   /// Word, JSON ve videoda gosterilecek bir "sayfa" yok; goruntuleyici
   /// metni buradan alir. PDF ve gorsellerde cagrilmasi gerekmez.
   Future<List<DocumentUnit>> listUnits(int documentId) async {
-    final data =
-        await _get('/api/documents/$documentId/units') as List<dynamic>;
-    return data
+    final data = await _get('/api/documents/$documentId/units');
+    return _coz(() => (data as List<dynamic>)
         .map((u) => DocumentUnit.fromJson(u as Map<String, dynamic>))
-        .toList(growable: false);
+        .toList(growable: false));
   }
 
   /// Baglantiyla video ekler.
@@ -258,7 +269,7 @@ class ApiClient {
       },
       timeout: uploadTimeout,
     );
-    return Document.fromJson(data as Map<String, dynamic>);
+    return _coz(() => Document.fromJson(data as Map<String, dynamic>));
   }
 
   /// Yuklenebilen dosya uzantilari.
@@ -287,7 +298,7 @@ class ApiClient {
       {'messages': messages.map((m) => m.toJson()).toList()},
       timeout: answerTimeout,
     );
-    return ChatResult.fromJson(data as Map<String, dynamic>);
+    return _coz(() => ChatResult.fromJson(data as Map<String, dynamic>));
   }
 
   // ── Alt seviye ──────────────────────────────────────────────────────────
@@ -350,6 +361,22 @@ class ApiClient {
       );
     }
     return decoded;
+  }
+
+  /// Sunucu yanitini modele cevirirken olusan hatayi kullaniciya
+  /// gosterilebilir bir mesaja cevirir.
+  ///
+  /// Ekranlar yalnizca [ApiException] yakaliyor. Sunucu bir alani
+  /// beklenmedik tipte dondurdugunde (ornegin sayi yerine metin) burada
+  /// `TypeError` firliyordu; bu ekranlarin catch bloklarina dusmedigi
+  /// icin yukleme gostergesi hic kapanmiyor, ekran kalici olarak carkta
+  /// kaliyordu. Sessizce yutmuyoruz: hata gorunur, ama ekran yasiyor.
+  T _coz<T>(T Function() ayristir) {
+    try {
+      return ayristir();
+    } catch (e) {
+      throw ApiException('Sunucu yanıtı beklenen biçimde değil: $e');
+    }
   }
 
   Object? _decode(http.Response response) {
