@@ -64,6 +64,10 @@ class UrlUploadRequest(BaseModel):
     title: Optional[str] = None
     role: str = DocumentRole.REPORT.value
     tags: Optional[str] = None
+    # Istege bagli video araligi (saniye). Yalnizca YouTube'da: model
+    # videonun sadece bu kismini isler ve yalnizca onun kotasini harcar.
+    start_seconds: Optional[int] = None
+    end_seconds: Optional[int] = None
 
 
 class TagsRequest(BaseModel):
@@ -328,6 +332,8 @@ def upload_document_from_url(
             role=parse_role(request.role) or DocumentRole.REPORT,
             tags=parse_tags(request.tags),
             upload_dir=UPLOAD_DIR,
+            baslangic=request.start_seconds,
+            bitis=request.end_seconds,
         )
         return _to_response(document)
     except link_source.LinkError as e:
@@ -360,16 +366,17 @@ def get_document_units(document_id: int, db: Session = Depends(get_db)):
     damgali bolumler (yani altyazi dokumu).
 
     Metin saklanmiyor, istek aninda dosyadan yeniden cikariliyor. Word ve
-    JSON icin bu islem ucuz. Video icin degil -- her goruntulemede yeni bir
-    model cagrisi yapilmamasi icin video birimleri vektor katmanindaki
-    parcalardan okunuyor.
+    JSON icin bu islem ucuz. Video ve fotograf icin degil: ikisinin metni
+    model cagrisiyla uretiliyor. Her goruntulemede yeni cagri yapilmasin ve
+    ekranda aramanin kullandigi metnin aynisi gorunsun diye bu ikisi vektor
+    katmanindaki parcalardan okunuyor.
     """
     service = SearchService(db)
     document = service.get_document(document_id)
     if not document:
         raise HTTPException(status_code=404, detail="Dokuman bulunamadi.")
 
-    if document.media_type is MediaType.VIDEO:
+    if document.media_type in (MediaType.VIDEO, MediaType.IMAGE):
         return _units_from_chunks(service, document)
 
     if not os.path.exists(document.file_path):
@@ -391,15 +398,18 @@ def get_document_units(document_id: int, db: Session = Depends(get_db)):
 
 def _units_from_chunks(service, document) -> list:
     """
-    Video birimlerini indekslenmis parcalardan toplar.
+    Video ve fotograf birimlerini indekslenmis parcalardan toplar.
 
-    Videoyu yeniden cozumlemek yeni bir model cagrisi demek olurdu; dokum
-    zaten indekslenirken uretildi ve vektor katmaninda duruyor.
+    Yeniden cozumlemek yeni bir model cagrisi demek olurdu; metin zaten
+    indekslenirken uretildi ve vektor katmaninda duruyor. Uzun bir birim
+    birden fazla parcaya bolunmus olabilir, parcalar ortusme atilarak
+    yeniden birlestirilir.
     """
     parcalar = service.get_document_chunks(document.id)
-    gorulen = {}
+    gruplar = {}
     for parca in parcalar:
-        gorulen.setdefault(parca["page_number"], parca["text"])
+        gruplar.setdefault(parca["page_number"], []).append(parca["text"])
+    gorulen = {numara: _ortusmeyi_atarak_birlestir(metinler) for numara, metinler in gruplar.items()}
     return [
         UnitResponse(
             number=numara,
@@ -408,6 +418,27 @@ def _units_from_chunks(service, document) -> list:
         )
         for numara, metin in sorted(gorulen.items())
     ]
+
+
+def _ortusmeyi_atarak_birlestir(metinler: list) -> str:
+    """
+    Ardisik parcalari tek metne cevirir.
+
+    Parcalayici komsu parcalari birkac kelime ortusturuyor (baglam icin).
+    Duz birlestirmede bu kelimeler iki kez gorunurdu. Ortusme miktari sabit
+    varsayilmiyor: onceki parcanin sonu ile sonrakinin basinin en uzun ortak
+    kismi bulunup atiliyor, parcalama ayari degisse de dogru calisir.
+    """
+    kelimeler = []
+    for metin in metinler:
+        yeni = metin.split()
+        en_uzun = 0
+        for k in range(min(len(kelimeler), len(yeni)), 0, -1):
+            if kelimeler[-k:] == yeni[:k]:
+                en_uzun = k
+                break
+        kelimeler.extend(yeni[en_uzun:])
+    return " ".join(kelimeler)
 
 
 @router.get("/{document_id}/file")

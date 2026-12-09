@@ -141,3 +141,81 @@ class TestKaynakYonetimi:
             VideoExtractor(gemini=istemci).extract(video)
         # Yukleme yapildiysa silme de yapilmali, yoksa kota dolar.
         assert ("delete", "files/abc") in kayit
+
+
+def _kaydeden_gemini(cevap: str, kayit: list):
+    """Modele giden parcalari ve sistem talimatini kaydeden sahte istemci."""
+
+    class Modeller:
+        def generate_content(self, model, contents, config):
+            kayit.append((contents, config.system_instruction))
+            return SimpleNamespace(text=cevap)
+
+    return GeminiClient(client=SimpleNamespace(files=None, models=Modeller()))
+
+
+YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+class TestAralik:
+    """
+    Uzun bir YouTube videosunun yalnizca bir kismini isleme.
+
+    Gercek model cagrisi yapilmaz; dogrulanan sey modele dogru araligin
+    gitmesi ve donen damgalarin videonun gercek saniyesine cevrilmesi.
+    """
+
+    def test_aralik_yoksa_kesit_gonderilmez(self):
+        kayit = []
+        VideoExtractor(gemini=_kaydeden_gemini("00:00 | Giris.", kayit)).extract_url(YOUTUBE)
+        parca = kayit[0][0][0]
+        assert parca.video_metadata is None
+        assert "kesiti" not in kayit[0][1]
+
+    def test_aralik_modele_saniye_olarak_gider(self):
+        kayit = []
+        VideoExtractor(gemini=_kaydeden_gemini("00:00 | Giris.", kayit)).extract_url(
+            YOUTUBE, baslangic=60, bitis=120
+        )
+        parca = kayit[0][0][0]
+        assert parca.video_metadata.start_offset == "60s"
+        assert parca.video_metadata.end_offset == "120s"
+        # Damgalarin kesitin basina gore yazilmasi istenmeli.
+        assert "kesitin" in kayit[0][1]
+
+    def test_yalnizca_bitis_verilebilir(self):
+        """"Ilk bir dakika" en sik kullanim: baslangic bos, bitis 60."""
+        kayit = []
+        VideoExtractor(gemini=_kaydeden_gemini("00:00 | Giris.", kayit)).extract_url(
+            YOUTUBE, bitis=60
+        )
+        kesit = kayit[0][0][0].video_metadata
+        assert kesit.start_offset is None
+        assert kesit.end_offset == "60s"
+
+    def test_kesite_gore_damgalar_videoya_kaydirilir(self):
+        """Sonuca tiklayan kullanici videonun gercek anina atlamali."""
+        cevap = "00:00 | Vinc calisiyor.\n00:30 | Konteyner indiriliyor."
+        sonuc = VideoExtractor(gemini=_kaydeden_gemini(cevap, [])).extract_url(
+            YOUTUBE, baslangic=600, bitis=660
+        )
+        assert [p.page_number for p in sonuc.pages] == [600, 630]
+
+    def test_model_videoya_gore_yazdiysa_iki_kez_eklenmez(self):
+        cevap = "10:00 | Vinc calisiyor.\n10:30 | Konteyner indiriliyor."
+        sonuc = VideoExtractor(gemini=_kaydeden_gemini(cevap, [])).extract_url(
+            YOUTUBE, baslangic=600, bitis=660
+        )
+        assert [p.page_number for p in sonuc.pages] == [600, 630]
+
+    @pytest.mark.parametrize(
+        "baslangic, bitis, mesaj",
+        [(-5, None, "negatif"), (None, 0, "sıfırdan"), (90, 60, "sonra"), (60, 60, "sonra")],
+    )
+    def test_hatali_aralik_modele_gitmeden_reddedilir(self, baslangic, bitis, mesaj):
+        kayit = []
+        with pytest.raises(ValueError, match=mesaj):
+            VideoExtractor(gemini=_kaydeden_gemini("00:00 | x", kayit)).extract_url(
+                YOUTUBE, baslangic=baslangic, bitis=bitis
+            )
+        assert kayit == []  # kota harcanmadi

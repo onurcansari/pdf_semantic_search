@@ -51,6 +51,21 @@ cumleleri aktar.
 - Hasar, kacak, catlak, alarm gibi onemli durumlari acikca adlandir.
 - Madde isareti, baslik ya da ek aciklama yazma; sadece bu satirlar."""
 
+KESIT_TALIMATI = """
+- Sana videonun yalnizca bir kesiti verildi. Zaman damgalarini kesitin \
+basina gore yaz: ilk satir 00:00 olsun."""
+
+
+def aralik_dogrula(baslangic: Optional[int], bitis: Optional[int]) -> None:
+    """Kullanicinin verdigi araligi denetler; hata mesaji dogrudan gosterilebilir."""
+    if baslangic is not None and baslangic < 0:
+        raise ValueError("Başlangıç zamanı negatif olamaz.")
+    if bitis is not None and bitis <= 0:
+        raise ValueError("Bitiş zamanı sıfırdan büyük olmalı.")
+    if baslangic is not None and bitis is not None and bitis <= baslangic:
+        raise ValueError("Bitiş zamanı başlangıçtan sonra olmalı.")
+
+
 # "00:45 | metin", "1:02:03 | metin", "[00:45] metin" gibi yazimlari kabul eder.
 _SATIR = re.compile(
     r"^\s*\[?(?P<saat>\d{1,2}:)?(?P<dakika>\d{1,3}):(?P<saniye>\d{2})\]?\s*[|\-–:]?\s*(?P<metin>.+?)\s*$"
@@ -90,25 +105,37 @@ class VideoExtractor:
             metin, kaynak=file_path, ad=os.path.basename(file_path)
         )
 
-    def extract_url(self, url: str) -> ExtractedDocument:
+    def extract_url(
+        self,
+        url: str,
+        baslangic: Optional[int] = None,
+        bitis: Optional[int] = None,
+    ) -> ExtractedDocument:
         """
         Diske inmeden, baglantidaki videoyu cozumler.
 
         Gemini bir YouTube adresini kendisi okuyabildigi icin video
         indirilmiyor. Ayristirma ve birim uretimi dosyadan okunan videoyla
         birebir ayni: tek fark, modele neyin verildigi.
+
+        `baslangic` ve `bitis` (saniye) verilirse model videonun yalnizca o
+        araligini isler. Uzun bir videonun bir kismi icin butun videonun
+        kotasini harcamamanin yolu bu.
         """
         if self._gemini is None and not gemini_client.is_enabled():
             raise ValueError(
                 "Video indekslemek icin yapay zeka gerekli, GEMINI_API_KEY tanimli degil."
             )
+        aralik_dogrula(baslangic, bitis)
 
-        metin = self._cozumle_url(url)
-        return self._belgeye_cevir(metin, kaynak=url, ad=url)
+        metin = self._cozumle_url(url, baslangic, bitis)
+        return self._belgeye_cevir(metin, kaynak=url, ad=url, kaydirma=baslangic or 0)
 
-    def _belgeye_cevir(self, metin: str, kaynak: str, ad: str) -> ExtractedDocument:
+    def _belgeye_cevir(
+        self, metin: str, kaynak: str, ad: str, kaydirma: int = 0
+    ) -> ExtractedDocument:
         """Model ciktisini arama birimlerine cevirir; iki kaynak da buradan gecer."""
-        bolumler = self._bolumlere_ayir(metin)
+        bolumler = self._zamani_kaydir(self._bolumlere_ayir(metin), kaydirma)
 
         pages = [
             PageContent(page_number=saniye, text=govde, word_count=len(govde.split()))
@@ -137,13 +164,46 @@ class VideoExtractor:
             # Kaynagi birakmak icin: Google birkac gun sonra kendisi de siler.
             istemci.delete_file(dosya)
 
-    def _cozumle_url(self, url: str) -> str:
+    def _cozumle_url(
+        self, url: str, baslangic: Optional[int] = None, bitis: Optional[int] = None
+    ) -> str:
         """Baglantiyi modele verir; dosya yuklenmedigi icin silinecek de bir sey yok."""
         from google.genai import types
 
         istemci = self._gemini or gemini_client.GeminiClient()
-        parca = types.Part(file_data=types.FileData(file_uri=url, mime_type="video/*"))
-        return istemci.generate([parca, "Bu videoyu bolumlere ayirip anlat."], TALIMAT)
+        kesit = None
+        talimat = TALIMAT
+        if baslangic is not None or bitis is not None:
+            kesit = types.VideoMetadata(
+                start_offset=f"{baslangic}s" if baslangic is not None else None,
+                end_offset=f"{bitis}s" if bitis is not None else None,
+            )
+            # Damgalarin hangi noktaya gore yazilacagi acik olmazsa model
+            # bazen kesitin basindan, bazen videonun basindan sayiyor.
+            talimat = TALIMAT + KESIT_TALIMATI
+        parca = types.Part(
+            file_data=types.FileData(file_uri=url, mime_type="video/*"),
+            video_metadata=kesit,
+        )
+        return istemci.generate([parca, "Bu videoyu bolumlere ayirip anlat."], talimat)
+
+    @staticmethod
+    def _zamani_kaydir(
+        bolumler: List[Tuple[int, str]], kaydirma: int
+    ) -> List[Tuple[int, str]]:
+        """
+        Kesitin basina gore yazilmis damgalari videonun basina gore cevirir.
+
+        Birim numarasi videonun gercek saniyesi olmali, yoksa sonuca tiklayan
+        kullanici yanlis ana atlar. Talimata ragmen model damgalari zaten
+        videonun basina gore yazdiysa (ilk damga kesitin basindan once
+        degilse) ikinci kez eklenmez.
+        """
+        if kaydirma <= 0 or not bolumler:
+            return bolumler
+        if bolumler[0][0] >= kaydirma:
+            return bolumler
+        return [(saniye + kaydirma, metin) for saniye, metin in bolumler]
 
     # ── Ayristirma ───────────────────────────────────────────────────────
 

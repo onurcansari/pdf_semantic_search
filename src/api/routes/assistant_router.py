@@ -21,8 +21,9 @@ from src.application.services.answer_service import (
     AnswerService,
 )
 from src.application.services.assistant_service import AssistantError, AssistantService
-from src.application.services.chat_service import ChatService
+from src.application.services.chat_service import AcikSayfa, ChatService
 from src.application.services.search_service import SearchService
+from src.domain.entities.document import MediaType
 from src.infrastructure.database.connection import get_db
 
 router = APIRouter(prefix="/api/assistant", tags=["Assistant"])
@@ -184,7 +185,12 @@ def answer(
 
 class ChatMessage(BaseModel):
     role: str = Field(pattern="^(user|assistant|model)$")
-    content: str
+    # Sayfada metin secilip sorulduysa soru bos olabilir, o zaman secilen
+    # kismin sade bir aciklamasi istenir.
+    content: str = ""
+    # Kullanicinin sayfada secip sordugu kisim ve sayfasi (istege bagli).
+    quote: str = Field(default="", max_length=5000)
+    quote_page: Optional[int] = Field(default=None, ge=1)
 
 
 class ChatRequest(BaseModel):
@@ -192,6 +198,10 @@ class ChatRequest(BaseModel):
     # fazla sekme ve mobil istemci ayni anda calisabilir, sunucu yeniden
     # baslatildiginda sohbet kaybolmaz.
     messages: List[ChatMessage] = Field(min_length=1, max_length=40)
+    # Kullanicinin o an baktigi belge ve sayfa (istege bagli). Verilirse
+    # asistan "bu sayfa" diye sorulan sorulari o sayfanin metniyle cevaplar.
+    document_id: Optional[int] = None
+    page: Optional[int] = Field(default=None, ge=1)
 
 
 class ChatToolCall(BaseModel):
@@ -208,6 +218,28 @@ class ChatResponse(BaseModel):
     tool_calls: List[ChatToolCall] = []
 
 
+def _acik_sayfa(search: SearchService, document_id: Optional[int], page: Optional[int]):
+    """Acik sayfanin metnini okur. Okunamazsa sohbet sayfasiz devam eder."""
+    if not document_id or not page:
+        return None
+    document = search.get_document(document_id)
+    if not document:
+        return None
+    try:
+        if document.media_type == MediaType.PDF:
+            metin = assistant_service.read_page_text(document.file_path, page)
+        else:
+            # Word ve JSON gibi turlerde sayfa dosyadan degil, indekslenmis
+            # parcalardan toplanir.
+            metin = "\n".join(
+                p["text"] for p in search.get_document_chunks(document_id) if p["page_number"] == page
+            )
+    except Exception as e:
+        logger.warning(f"Sohbet icin acik sayfa okunamadi (belge={document_id}, sayfa={page}): {e}")
+        metin = ""
+    return AcikSayfa(document_id=document_id, page=page, text=metin)
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest, db: Session = Depends(get_db)):
     """
@@ -222,9 +254,11 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
     if request.messages[-1].role not in ("user",):
         raise HTTPException(status_code=400, detail="Son mesaj kullanicinin olmali.")
 
-    service = ChatService(SearchService(db))
+    search = SearchService(db)
+    service = ChatService(search)
+    acik_sayfa = _acik_sayfa(search, request.document_id, request.page)
     try:
-        sonuc = service.chat([m.model_dump() for m in request.messages])
+        sonuc = service.chat([m.model_dump() for m in request.messages], acik_sayfa)
     except AssistantError as e:
         raise HTTPException(status_code=502, detail=str(e))
     except ValueError as e:

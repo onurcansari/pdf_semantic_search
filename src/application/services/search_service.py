@@ -28,6 +28,12 @@ from src.rag.extraction import get_extractor
 from src.rag.vector_store import SearchResult, get_vector_store
 
 
+def _sure(saniye: int) -> str:
+    """Saniyeyi belge adinda gosterilecek dk:sn bicimine cevirir."""
+    dakika, kalan = divmod(max(0, int(saniye)), 60)
+    return f"{dakika:02d}:{kalan:02d}"
+
+
 class SearchService:
 
     def __init__(self, db: Session):
@@ -73,9 +79,16 @@ class SearchService:
         role: DocumentRole = DocumentRole.REPORT,
         tags: Optional[List[str]] = None,
         upload_dir: str = "uploads",
+        baslangic: Optional[int] = None,
+        bitis: Optional[int] = None,
     ) -> Document:
         """
         Baglantiyla verilen bir videoyu ekler.
+
+        `baslangic` ve `bitis` (saniye) yalnizca YouTube'da kullanilir: model
+        videonun o araligini isler. Indirilen videolarda dosyanin tamami
+        isleniyor; araligi oraya tasimak yukleme yolunu da degistirmeyi
+        gerektirdigi icin simdilik acikca reddediliyor.
 
         Iki yol var ve ayrim bilerek burada yapiliyor, asagisinda degil:
 
@@ -85,9 +98,18 @@ class SearchService:
         * **YouTube** indirilmez; adres modele oldugu gibi verilir. Diskte
           dosya olmadigi icin ayri bir indeksleme yolu gerekiyor.
         """
+        from src.rag.video_extractor import aralik_dogrula
+
         kaynak = link_source.cozumle(url)
+        aralik_var = baslangic is not None or bitis is not None
+        if aralik_var:
+            aralik_dogrula(baslangic, bitis)
 
         if kaynak.tur is link_source.LinkTuru.DOGRUDAN:
+            if aralik_var:
+                raise ValueError(
+                    "Aralık seçimi şimdilik yalnızca YouTube bağlantılarında kullanılabilir."
+                )
             os.makedirs(upload_dir, exist_ok=True)
             hedef = os.path.join(upload_dir, kaynak.onerilen_ad)
             boyut = link_source.indir(kaynak, hedef)
@@ -103,7 +125,9 @@ class SearchService:
             # verildiginde kullanici zaten ekledigini gorebilsin.
             return self._repo.set_source_url(belge.id, url) or belge
 
-        return self._index_url(kaynak, title=title, role=role, tags=tags)
+        return self._index_url(
+            kaynak, title=title, role=role, tags=tags, baslangic=baslangic, bitis=bitis
+        )
 
     def _index_url(
         self,
@@ -111,12 +135,26 @@ class SearchService:
         title: Optional[str],
         role: DocumentRole,
         tags: Optional[List[str]],
+        baslangic: Optional[int] = None,
+        bitis: Optional[int] = None,
     ) -> Document:
         """Diske inmeyen (YouTube) videoyu indeksler."""
         from src.rag.video_extractor import VideoExtractor
 
+        # Aralik yalnizca verildiyse gecirilir; verilmediyse cagri eskisiyle ayni.
+        aralik = {}
+        if baslangic is not None:
+            aralik["baslangic"] = baslangic
+        if bitis is not None:
+            aralik["bitis"] = bitis
+
+        varsayilan_ad = f"YouTube videosu {kaynak.video_id}"
+        if aralik:
+            # Ayni videonun farkli kesitleri listede ayirt edilebilsin.
+            varsayilan_ad += f" ({_sure(baslangic or 0)}-{_sure(bitis) if bitis is not None else 'son'})"
+
         document = Document(
-            title=title or f"YouTube videosu {kaynak.video_id}",
+            title=title or varsayilan_ad,
             original_filename=kaynak.onerilen_ad,
             # Dosya yok: /file ucu 404 dondurur, goruntuleyici gomulu
             # oynaticiyi acar.
@@ -132,7 +170,7 @@ class SearchService:
 
         try:
             self._repo.update_status(saved.id, DocumentStatus.PROCESSING)
-            extracted = VideoExtractor().extract_url(kaynak.url)
+            extracted = VideoExtractor().extract_url(kaynak.url, **aralik)
             chunks = self._chunker.chunk_by_pages(extracted.pages, document_id=saved.id)
             self._vector_store.add_chunks(chunks, document_id=saved.id, role=role)
 

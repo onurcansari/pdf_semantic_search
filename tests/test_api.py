@@ -876,3 +876,109 @@ class TestBaglantiyla:
         # Videoda birim numarasi saniyedir; arayuz bu degere atliyor.
         assert sonuclar[0]["page"] == 45
         assert sonuclar[0]["locator"] == "00:45"
+
+    def test_aralik_cikariciya_iletilir(self, client, monkeypatch):
+        """Arayuzden gelen saniyeler modele kadar ulasmali; ad da araligi gostermeli."""
+        from src.rag.extraction import ExtractedDocument, PageContent
+        from src.rag.video_extractor import VideoExtractor
+
+        gelen = {}
+
+        def sahte_extract_url(self, url, **aralik):
+            gelen.update(aralik)
+            return ExtractedDocument(
+                file_path=url, total_pages=1,
+                pages=[PageContent(600, "Vinc konteyneri indiriyor.", 3)],
+                full_text="10:00 Vinc...",
+            )
+
+        monkeypatch.setattr(VideoExtractor, "extract_url", sahte_extract_url)
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={
+                "url": "https://youtu.be/aralikDeneme1",
+                "start_seconds": 600,
+                "end_seconds": 660,
+            },
+        )
+        assert cevap.status_code == 201, cevap.text
+        assert gelen == {"baslangic": 600, "bitis": 660}
+        assert "(10:00-11:00)" in cevap.json()["display_name"]
+
+    def test_hatali_aralik_400_doner(self, client):
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={
+                "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "start_seconds": 90,
+                "end_seconds": 60,
+            },
+        )
+        assert cevap.status_code == 400
+        assert "başlangıçtan sonra" in cevap.json()["detail"]
+
+    def test_indirilen_videoda_aralik_reddedilir(self, client):
+        """Indirilen dosyada aralik desteklenmiyor; sessizce yok sayilmamali."""
+        cevap = client.post(
+            "/api/documents/upload-url",
+            json={"url": "https://ornek.com/kayit.mp4", "end_seconds": 60},
+        )
+        assert cevap.status_code == 400
+        assert "YouTube" in cevap.json()["detail"]
+
+
+# ── Fotograf metni ──────────────────────────────────────────────────────
+
+class TestFotografMetni:
+    """
+    Fotografin metni yuklenirken Gemini ile uretiliyor. Goruntuleyici bu
+    metni her acilista yeniden uretirse hem kota harcanir hem de ekranda
+    aramanin kullandigindan farkli bir metin gorunur.
+    """
+
+    def test_birimler_yeniden_uretilmez_ve_metin_tam_gelir(self, client, monkeypatch):
+        from src.rag.extraction import ExtractedDocument, PageContent
+        from src.rag.image_extractor import ImageExtractor
+
+        # Parcalayicinin birden fazla parcaya bolecegi uzunlukta, kelimeleri
+        # birbirinden farkli bir metin: ortusme iki kez yazilirsa yakalanir.
+        uzun = " ".join(f"kelime{i}" for i in range(300))
+        cagri = []
+
+        def sahte_extract(self, file_path, **_):
+            cagri.append(file_path)
+            return ExtractedDocument(
+                file_path=file_path, total_pages=1,
+                pages=[PageContent(page_number=1, text=uzun, word_count=300)],
+                full_text=uzun,
+            )
+
+        monkeypatch.setattr(ImageExtractor, "extract", sahte_extract)
+        cevap = client.post(
+            "/api/documents/upload",
+            files={"file": ("afis.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+            data={"title": "Afis Denemesi"},
+        )
+        assert cevap.status_code == 201, cevap.text
+        doc_id = cevap.json()["id"]
+        assert cevap.json()["chunk_count"] > 1  # gercekten bolunmus olmali
+        assert len(cagri) == 1
+
+        for _ in range(2):
+            birimler = client.get(f"/api/documents/{doc_id}/units").json()
+            assert len(birimler) == 1
+            assert birimler[0]["text"] == uzun
+        assert len(cagri) == 1  # goruntuleme modeli yeniden cagirmadi
+
+
+class TestOrtusmeBirlestirme:
+    def test_ortusme_bir_kez_yazilir(self):
+        from src.api.routes.documents_router import _ortusmeyi_atarak_birlestir
+
+        assert _ortusmeyi_atarak_birlestir(["a b c d", "c d e f", "e f g"]) == "a b c d e f g"
+
+    def test_ortusme_yoksa_duz_eklenir(self):
+        from src.api.routes.documents_router import _ortusmeyi_atarak_birlestir
+
+        assert _ortusmeyi_atarak_birlestir(["a b", "c d"]) == "a b c d"
+        assert _ortusmeyi_atarak_birlestir(["tek parca"]) == "tek parca"

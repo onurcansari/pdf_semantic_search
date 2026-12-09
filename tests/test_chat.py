@@ -16,6 +16,8 @@ from src.application.services.chat_service import (
     MAKS_ARAC_TURU,
     MAKS_GECMIS,
     MAKS_SONUC,
+    VARSAYILAN_SECIM_SORUSU,
+    AcikSayfa,
     ChatService,
 )
 from src.domain.entities.document import Document, DocumentRole, MediaType
@@ -305,3 +307,129 @@ class TestGecmis:
             {"role": "user", "content": "gercek soru"},
         ])
         assert len(kayit[0]["contents"]) == 1
+
+
+class TestAcikSayfaVeSecim:
+    """Eski "Sor" sekmesinin isi: acik sayfa ve sayfada secilen kisim."""
+
+    @staticmethod
+    def _son_mesaj(kayit) -> str:
+        return kayit[0]["contents"][-1].parts[0].text
+
+    def test_secilen_kisim_mesaja_eklenir(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("ok")], kayit=kayit)
+        servis.chat([{"role": "user", "content": "Bu ne demek?", "quote": "kampanyalar", "quote_page": 4}])
+
+        assert self._son_mesaj(kayit) == (
+            '<secilen_kisim sayfa="4">\nkampanyalar\n</secilen_kisim>\n\nBu ne demek?'
+        )
+
+    def test_soru_yazilmadan_secim_gonderilirse_aciklama_istenir(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("ok")], kayit=kayit)
+        servis.chat([{"role": "user", "content": "", "quote": "kampanyalar"}])
+
+        assert self._son_mesaj(kayit).endswith(VARSAYILAN_SECIM_SORUSU)
+
+    def test_onceki_mesajlardaki_secim_de_gecmise_girer(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("ok")], kayit=kayit)
+        servis.chat([
+            {"role": "user", "content": "", "quote": "kampanyalar", "quote_page": 4},
+            {"role": "assistant", "content": "indirimler"},
+            {"role": "user", "content": "baska ornek ver"},
+        ])
+
+        assert "kampanyalar" in kayit[0]["contents"][0].parts[0].text
+
+    def test_acik_sayfa_ilk_kaynak_olur(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("Burada kampanyalar anlatiliyor [1].")], kayit=kayit)
+        sonuc = servis.chat(
+            [{"role": "user", "content": "Bu sayfa ne anlatiyor?", "quote": "kampanyalar"}],
+            AcikSayfa(document_id=1, page=4, text="Yemekhane ve kampanyalar sayfasi."),
+        )
+
+        mesaj = self._son_mesaj(kayit)
+        assert mesaj.startswith('<acik_sayfa numara="1" belge="Titresim Raporu"')
+        assert "Yemekhane ve kampanyalar sayfasi." in mesaj
+        assert mesaj.endswith("Bu sayfa ne anlatiyor?")
+        assert len(sonuc.sources) == 1
+        kaynak = sonuc.sources[0]
+        assert (kaynak.document_id, kaynak.page_number) == (1, 4)
+        assert kaynak.best_sentence == "kampanyalar"  # tiklaninca secim vurgulanir
+        assert sonuc.titles[1] == "Titresim Raporu"
+
+    def test_aramanin_numaralari_acik_sayfadan_sonra_gelir(self):
+        arama = SahteArama(sonuclar=[_sonuc(chunk="a")])
+        servis = _servis(
+            arama,
+            [_arac_cevabi("belge_ara", {"sorgu": "x"}), _metin_cevabi("cevap [2]")],
+        )
+        sonuc = servis.chat(
+            [{"role": "user", "content": "soru"}],
+            AcikSayfa(document_id=1, page=4, text="sayfa metni"),
+        )
+
+        assert [s.chunk_id for s in sonuc.sources] == ["acik-sayfa-1-4", "a"]
+
+    def test_metni_olmayan_sayfa_kaynak_sayilmaz(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("ok")], kayit=kayit)
+        sonuc = servis.chat([{"role": "user", "content": "soru"}], AcikSayfa(document_id=1, page=4))
+
+        assert sonuc.sources == []
+        assert self._son_mesaj(kayit).startswith('<acik_sayfa belge="Titresim Raporu"')
+
+    def test_olmayan_belge_yok_sayilir(self):
+        kayit = []
+        servis = _servis(cevaplar=[_metin_cevabi("ok")], kayit=kayit)
+        servis.chat([{"role": "user", "content": "soru"}], AcikSayfa(document_id=99, page=1, text="x"))
+
+        assert self._son_mesaj(kayit) == "soru"
+
+
+class TestAcikSayfaOkuma:
+    """Route'un acik sayfanin metnini nereden okudugu."""
+
+    def test_pdf_sayfasi_dosyadan_okunur(self, tmp_path):
+        import pymupdf
+        from src.api.routes.assistant_router import _acik_sayfa
+
+        yol = tmp_path / "a.pdf"
+        pdf = pymupdf.open()
+        pdf.new_page().insert_text((72, 72), "Birinci sayfa")
+        pdf.new_page().insert_text((72, 72), "Ikinci sayfa kampanyalar")
+        pdf.save(str(yol))
+        belge = _belge()
+        belge.file_path = str(yol)
+
+        acik = _acik_sayfa(SahteArama(belgeler=[belge]), 1, 2)
+
+        assert (acik.document_id, acik.page) == (1, 2)
+        assert "Ikinci sayfa kampanyalar" in acik.text
+
+    def test_word_sayfasi_parcalardan_toplanir(self):
+        from src.api.routes.assistant_router import _acik_sayfa
+
+        arama = SahteArama(belgeler=[_belge(tur=MediaType.DOCX)])
+        arama.get_document_chunks = lambda belge_id: [
+            {"text": "bolum 1", "page_number": 1, "chunk_index": 0},
+            {"text": "bolum 2 a", "page_number": 2, "chunk_index": 0},
+            {"text": "bolum 2 b", "page_number": 2, "chunk_index": 1},
+        ]
+
+        assert _acik_sayfa(arama, 1, 2).text == "bolum 2 a\nbolum 2 b"
+
+    def test_okunamayan_sayfa_bos_metinle_doner(self):
+        from src.api.routes.assistant_router import _acik_sayfa
+
+        acik = _acik_sayfa(SahteArama(), 1, 3)  # /x/a.pdf diskte yok
+        assert acik.text == ""
+
+    def test_sayfa_verilmezse_baglam_yok(self):
+        from src.api.routes.assistant_router import _acik_sayfa
+
+        assert _acik_sayfa(SahteArama(), None, None) is None
+        assert _acik_sayfa(SahteArama(), 99, 1) is None

@@ -26,7 +26,10 @@ DEFAULT_MODEL = "gemini-3.8-flash"
 # Ucretsiz katmanda Flash modeller sik sik "high demand" hatasi veriyor.
 DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 # Cevap gelmezse istek bu sureden sonra kesilir, arayuz takili kalmaz.
-REQUEST_TIMEOUT_MS = 30000
+# SDK bu sureyi X-Server-Timeout basligiyla Google'a da bildirir; Google
+# sureyi asan istegi 504 DEADLINE_EXCEEDED ile keser. 30 sn yogun saatlerde
+# ana modele yetmiyordu, cevap gelecekken istek kesiliyordu.
+REQUEST_TIMEOUT_MS = 90000
 # Bu hatalarda yedek model denenir. 400/401/403 anahtar ya da istek hatasidir,
 # 402 (kredi bitti) proje genelinde gecerlidir; yedek model de ayni cevabi verir.
 NO_FALLBACK_CODES = {400, 401, 402, 403, 404}
